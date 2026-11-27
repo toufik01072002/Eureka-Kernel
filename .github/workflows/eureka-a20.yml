@@ -1,0 +1,75 @@
+
+name: Eureka A20 Kernel Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - a205w-alpine-kexec
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential flex \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            libelf-dev libssl-dev lld python3
+
+      - name: Install Clang
+        run: |
+          git clone --depth=1 \
+            https://github.com/vijaymalav564/vortex-clang.git toolchain
+          ls toolchain/bin/clang*
+          toolchain/bin/clang --version
+
+      - name: Configure A20
+        run: |
+          export ARCH=arm64
+          export PATH="$PWD/toolchain/bin:$PATH"
+          make O=out exynos7885-a20_defconfig
+
+      - name: Compile
+        run: |
+          export ARCH=arm64
+          export PATH="$PWD/toolchain/bin:$PATH"
+          make -j"$(nproc)" O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image dtb.img dtbo.img
+
+      - name: Collect outputs
+        run: |
+          mkdir -p artifacts
+          cp out/arch/arm64/boot/Image artifacts/
+          cp out/arch/arm64/boot/dtb.img artifacts/
+          cp out/arch/arm64/boot/dtbo.img artifacts/
+          cp out/.config artifacts/a20.config
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eureka-A205W-baseline
+          path: artifacts/
