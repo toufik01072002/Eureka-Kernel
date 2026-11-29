@@ -1,0 +1,71 @@
+name: Build Kernel 4.4.302 for Alpine (A205W)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-20.04
+
+    env:
+      DEFCONFIG: VOTRE_DEFCONFIG_ICI
+
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          depth: 1
+
+      - name: Install dependencies & Android GCC 4.9 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential curl flex git \
+            libelf-dev libncurses5-dev libssl-dev device-tree-compiler python2
+          git clone --depth=1 https://github.com toolchain
+
+      - name: Patch defconfig for EDK2/GRUB & Alpine Linux
+        run: |
+          CONFIG_FILE="arch/arm64/configs/${DEFCONFIG}"
+          
+          # Support UEFI (EFI Stub) pour GRUB
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_EFI
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_EFI_STUB
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_DMI
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_FB_EFI
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_FB_SIMPLE
+
+          # Support Alpine Linux (OpenRC, devtmpfs, systèmes de fichiers)
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_DEVTMPFS
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_DEVTMPFS_MOUNT
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_EXT4_FS
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_F2FS_FS
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_VFAT_FS
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_TMPFS
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_CGROUPS
+          ./scripts/config --file "$CONFIG_FILE" --enable CONFIG_NAMESPACES
+
+          # Désactiver les blocages Android
+          ./scripts/config --file "$CONFIG_FILE" --disable CONFIG_ANDROID_PARANOID_NETWORK
+          ./scripts/config --file "$CONFIG_FILE" --disable CONFIG_SECURITY_SELINUX
+
+      - name: Build Kernel, DTBs and Modules
+        run: |
+          export PATH="$(pwd)/toolchain/bin:${PATH}"
+          mkdir -p out
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-android- ${DEFCONFIG}
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-android- -j$(nproc) Image.gz dtbs modules
+
+      - name: Package output
+        run: |
+          export PATH="$(pwd)/toolchain/bin:${PATH}"
+          mkdir -p dist/dtbs dist/modules
+          cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302
+          find out/arch/arm64/boot/dts/ -name "*.dtb" -exec cp {} dist/dtbs/ \;
+          make O=out ARCH=arm64 CROSS_COMPILE=aarch64-linux-android- INSTALL_MOD_PATH=$(pwd)/dist/modules modules_install
+          tar -czvf alpine-a205w-4.4.302.tar.gz -C dist .
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: alpine-a205w-4.4.302
+          path: alpine-a205w-4.4.302.tar.gz
