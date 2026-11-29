@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-20.04
 
     env:
-      DEFCONFIG: VOTRE_DEFCONFIG_ICI
+      DEFCONFIG: exynos7885-a20_defconfig
 
     steps:
       - name: Checkout kernel source
