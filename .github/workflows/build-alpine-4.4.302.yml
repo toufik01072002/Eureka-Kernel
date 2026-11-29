@@ -14,7 +14,7 @@ jobs:
     env:
       DEFCONFIG: exynos7885-a20_defconfig
       ARCH: arm64
-      CROSS_COMPILE: aarch64-linux-gnu-
+      LLVM: "1"
 
     steps:
       - name: Checkout kernel source
@@ -23,12 +23,12 @@ jobs:
           fetch-depth: 1
           submodules: recursive
 
-      - name: Install build dependencies and ARM64 toolchain
+      - name: Install build dependencies and LLVM toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential flex gcc-aarch64-linux-gnu \
-            g++-aarch64-linux-gnu libelf-dev libncurses-dev libssl-dev \
-            device-tree-compiler cpio rsync
+          sudo apt-get install -y bc bison build-essential flex clang lld llvm             libelf-dev libncurses-dev libssl-dev device-tree-compiler cpio rsync
+          clang --version
+          ld.lld --version
 
       - name: Patch defconfig for UEFI and Alpine Linux
         run: |
@@ -50,15 +50,16 @@ jobs:
           ./scripts/config --file "$CONFIG_FILE" --disable ANDROID_PARANOID_NETWORK
           ./scripts/config --file "$CONFIG_FILE" --disable SECURITY_SELINUX
 
-      - name: Configure kernel
+      - name: Configure kernel with Clang and ThinLTO
         run: |
           mkdir -p out
-          make O=out ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" "${DEFCONFIG}"
-          make O=out ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+          make O=out ARCH="$ARCH" LLVM="$LLVM" "${DEFCONFIG}"
+          make O=out ARCH="$ARCH" LLVM="$LLVM" olddefconfig
+          grep -E '^(CONFIG_LTO_CLANG|CONFIG_THINLTO)=' out/.config || true
 
       - name: Build kernel, DTBs and modules
         run: |
-          make O=out ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)" Image.gz dtbs modules
+          make O=out ARCH="$ARCH" LLVM="$LLVM" -j"$(nproc)" Image.gz dtbs modules
 
       - name: Package output
         run: |
@@ -67,7 +68,7 @@ jobs:
           mkdir -p dist/dtbs dist/modules
           cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302
           find out/arch/arm64/boot/dts -type f -name '*.dtb' -exec cp {} dist/dtbs/ \;
-          make O=out ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" \
+          make O=out ARCH="$ARCH" LLVM="$LLVM" \
             INSTALL_MOD_PATH="$GITHUB_WORKSPACE/dist/modules" modules_install
           tar -czf alpine-a205w-4.4.302.tar.gz -C dist .
           sha256sum alpine-a205w-4.4.302.tar.gz
