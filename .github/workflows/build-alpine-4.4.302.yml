@@ -15,6 +15,7 @@ jobs:
       DEFCONFIG: exynos7885-a20_defconfig
       ARCH: arm64
       LLVM: "1"
+      CROSS_COMPILE: aarch64-linux-gnu-
 
     steps:
       - name: Checkout kernel source
@@ -26,7 +27,7 @@ jobs:
       - name: Install build dependencies and LLVM toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential flex clang lld llvm             libelf-dev libncurses-dev libssl-dev device-tree-compiler cpio rsync
+          sudo apt-get install -y bc bison build-essential flex clang lld llvm gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libelf-dev libncurses-dev libssl-dev device-tree-compiler cpio rsync
           clang --version
           ld.lld --version
 
@@ -53,13 +54,13 @@ jobs:
       - name: Configure kernel with Clang and ThinLTO
         run: |
           mkdir -p out
-          make O=out ARCH="$ARCH" LLVM="$LLVM" "${DEFCONFIG}"
-          make O=out ARCH="$ARCH" LLVM="$LLVM" olddefconfig
+          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" "${DEFCONFIG}"
+          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
           grep -E '^(CONFIG_LTO_CLANG|CONFIG_THINLTO)=' out/.config || true
 
       - name: Build kernel, DTBs and modules
         run: |
-          make O=out ARCH="$ARCH" LLVM="$LLVM" -j"$(nproc)" Image.gz dtbs modules
+          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)" Image.gz dtbs modules
 
       - name: Package output
         run: |
@@ -68,7 +69,7 @@ jobs:
           mkdir -p dist/dtbs dist/modules
           cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302
           find out/arch/arm64/boot/dts -type f -name '*.dtb' -exec cp {} dist/dtbs/ \;
-          make O=out ARCH="$ARCH" LLVM="$LLVM" \
+          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" \
             INSTALL_MOD_PATH="$GITHUB_WORKSPACE/dist/modules" modules_install
           tar -czf alpine-a205w-4.4.302.tar.gz -C dist .
           sha256sum alpine-a205w-4.4.302.tar.gz
