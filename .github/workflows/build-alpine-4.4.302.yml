@@ -1,170 +1,142 @@
-name: Build Kernel 4.4.302 for Alpine (A205W)
+name: Build Eureka downstream kernel for Alpine (SM-A205W)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [R24U]
+    paths:
+      - '.github/workflows/build-alpine-4.4.302.yml'
+      - 'arch/arm64/configs/exynos7885-a20_defconfig'
+      - 'arch/arm64/configs/full/exynos7885-a20_defconfig'
+      - 'arch/arm64/boot/dts/exynos/**'
 
 permissions:
   contents: read
 
+concurrency:
+  group: eureka-downstream-a205w-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    name: Eureka 4.4.302-p6 downstream ARM64
     runs-on: ubuntu-22.04
     timeout-minutes: 180
 
     env:
-      DEFCONFIG: exynos7885-a20_defconfig
       ARCH: arm64
+      DEFCONFIG: exynos7885-a20_defconfig
       LLVM: "1"
       CROSS_COMPILE: aarch64-linux-gnu-
+      CROSS_COMPILE_ARM32: arm-linux-gnueabi-
 
     steps:
-      - name: Checkout kernel source
+      - name: Checkout Eureka kernel source
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
           submodules: recursive
 
-      - name: Install build dependencies and LLVM toolchain
+      - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential flex clang lld llvm gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libelf-dev libncurses-dev libssl-dev device-tree-compiler cpio rsync
+          sudo apt-get install -y \
+            bc bison build-essential flex \
+            clang lld llvm \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
+            libelf-dev libncurses-dev libssl-dev \
+            device-tree-compiler cpio rsync python3
           clang --version
           ld.lld --version
 
-      - name: Patch kernel source for EDK2 UEFI boot (novamap & head.S)
-        run: |
-          # 1. Empêcher l'appel à set_virtual_address_map() dans l'EFI stub (équivalent de efi=novamap)
-          find drivers/firmware/efi/ -name "*.c" -exec grep -l "set_virtual_address_map" {} + | while read f; do
-            echo "Patching $f"
-            sed -i 's/status = efi_call_runtime(set_virtual_address_map/status = EFI_SUCCESS; \/\/ efi_call_runtime(set_virtual_address_map/g' "$f"
-            sed -i 's/efi_call_runtime(set_virtual_address_map/EFI_SUCCESS; \/\/ efi_call_runtime(set_virtual_address_map/g' "$f"
-          done
-
-          # 2. Désactiver efi_virtmap_init() dans arm-runtime.c pour ne pas mapper les services runtime EDK2
-          if [ -f drivers/firmware/efi/arm-runtime.c ]; then
-            sed -i 's/if (!efi_enabled(EFI_BOOT))/if (1) return 0; if (!efi_enabled(EFI_BOOT))/g' drivers/firmware/efi/arm-runtime.c
-          fi
-
-          # 3. Neutraliser la lecture Samsung de x1/x2 (PHYS_OFFSET=0) dans head.S lors d'un boot EFI
-          sed -i 's/#ifdef CONFIG_RELOCATABLE_KERNEL/#if 0 \/\/ Disabled for EDK2 EFI boot/g' arch/arm64/kernel/head.S
-
-      - name: Configure kernel for UEFI (EDK2) and Alpine Linux
+      - name: Configure Eureka A20 kernel for Alpine
         run: |
           mkdir -p out
-          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" "${DEFCONFIG}"
+          make O=out ARCH="$ARCH" LLVM="$LLVM" \
+            CROSS_COMPILE="$CROSS_COMPILE" \
+            CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" \
+            "$DEFCONFIG"
 
-          # Appliquer toutes les options directement sur out/.config
-          ./scripts/config --file out/.config --enable EFI
-          ./scripts/config --file out/.config --enable EFI_STUB
-          ./scripts/config --file out/.config --enable DMI
-          ./scripts/config --file out/.config --enable FB
-          ./scripts/config --file out/.config --enable FB_EFI
-          ./scripts/config --file out/.config --enable FB_SIMPLE
-          ./scripts/config --file out/.config --enable FRAMEBUFFER_CONSOLE
-
-          # Support Alpine Linux
+          # Direct U-Boot booti handoff: keep the native downstream kernel.
+          # No EFI-stub patching and no PE/COFF header rewriting.
+          ./scripts/config --file out/.config --enable BLK_DEV_INITRD
+          ./scripts/config --file out/.config --enable RD_GZIP
+          ./scripts/config --file out/.config --enable MMC
+          ./scripts/config --file out/.config --enable MMC_BLOCK
+          ./scripts/config --file out/.config --enable MMC_DW
+          ./scripts/config --file out/.config --enable MMC_DW_EXYNOS
+          ./scripts/config --file out/.config --enable EXT4_FS
           ./scripts/config --file out/.config --enable DEVTMPFS
           ./scripts/config --file out/.config --enable DEVTMPFS_MOUNT
-          ./scripts/config --file out/.config --enable EXT4_FS
-          ./scripts/config --file out/.config --enable F2FS_FS
-          ./scripts/config --file out/.config --enable VFAT_FS
+          ./scripts/config --file out/.config --enable PROC_FS
+          ./scripts/config --file out/.config --enable SYSFS
           ./scripts/config --file out/.config --enable TMPFS
-          ./scripts/config --file out/.config --enable CGROUPS
-          ./scripts/config --file out/.config --enable NAMESPACES
-          ./scripts/config --file out/.config --enable SECURITY_SELINUX
-          ./scripts/config --file out/.config --disable ANDROID_PARANOID_NETWORK
+          ./scripts/config --file out/.config --enable VFAT_FS
+          ./scripts/config --file out/.config --enable FAT_FS
+          ./scripts/config --file out/.config --enable SERIAL_SAMSUNG
+          ./scripts/config --file out/.config --enable SERIAL_SAMSUNG_CONSOLE
 
-          # Garder VA_BITS_39 (requis par les drivers Exynos 7885 4.4) et désactiver KASLR / Relocatable
-          ./scripts/config --file out/.config --enable ARM64_VA_BITS_39
-          ./scripts/config --file out/.config --disable ARM64_VA_BITS_48
-          ./scripts/config --file out/.config --disable RELOCATABLE_KERNEL
-          ./scripts/config --file out/.config --disable RANDOMIZE_BASE
+          make O=out ARCH="$ARCH" LLVM="$LLVM" \
+            CROSS_COMPILE="$CROSS_COMPILE" \
+            CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" olddefconfig
 
-          # Désactiver les pilotes Samsung bloquants sous EDK2
-          ./scripts/config --file out/.config --disable EXYNOS_SNAPSHOT
-          ./scripts/config --file out/.config --disable SEC_DEBUG
-          ./scripts/config --file out/.config --disable EXYNOS_ITMON
-          ./scripts/config --file out/.config --disable EXYNOS_BCM
-          ./scripts/config --file out/.config --disable EXYNOS_DECON_7885
-          ./scripts/config --file out/.config --disable FB_EXYNOS_FIMD_MC
-          ./scripts/config --file out/.config --disable EXYNOS_DPU
-          ./scripts/config --file out/.config --disable CMDLINE_FORCE
-          ./scripts/config --file out/.config --disable UH
-          ./scripts/config --file out/.config --disable UH_RKP
-          ./scripts/config --file out/.config --disable TIMA
-          ./scripts/config --file out/.config --disable KNOX_KAP
-          ./scripts/config --file out/.config --disable FIVE
-          ./scripts/config --file out/.config --disable PROCA
-          ./scripts/config --file out/.config --disable CPU_IDLE
-          ./scripts/config --file out/.config --disable EXYNOS_CPUIDLE
-          ./scripts/config --file out/.config --disable S3C2410_WATCHDOG
-
-          # Résoudre les dépendances Kconfig
-          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
-
-          # Afficher l'état réel des options critiques dans le log
-          grep -E '^(CONFIG_EFI|CONFIG_EFI_STUB|CONFIG_RELOCATABLE_KERNEL|CONFIG_RANDOMIZE_BASE|CONFIG_UH|CONFIG_TIMA|CONFIG_ARM64_VA_BITS|CONFIG_FB_SIMPLE)=' out/.config || true
-
-          # Bloquer immédiatement le build si EFI ou EFI_STUB n'est pas actif
-          grep -qx 'CONFIG_EFI=y' out/.config
-          grep -qx 'CONFIG_EFI_STUB=y' out/.config
-
-      - name: Build kernel, DTBs and modules
+      - name: Build complete downstream kernel
         run: |
-          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)" Image Image.gz dtbs modules
+          make O=out ARCH="$ARCH" LLVM="$LLVM" \
+            CROSS_COMPILE="$CROSS_COMPILE" \
+            CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" \
+            -j"$(nproc)" Image Image.gz dtbs modules
 
-      - name: Package output
+      - name: Package kernel, device trees, modules and build config
         run: |
           set -e
           test -s out/arch/arm64/boot/Image
           test -s out/arch/arm64/boot/Image.gz
-          python3 - <<'PY'
-          from pathlib import Path
+          test -s out/vmlinux
+          test -s out/System.map
 
-          image = Path("out/arch/arm64/boot/Image")
-          data = bytearray(image.read_bytes())
+          mkdir -p dist/dtbs dist/dtbos dist/modules dist/metadata
+          cp out/arch/arm64/boot/Image dist/Image
+          cp out/arch/arm64/boot/Image.gz dist/Image.gz
+          cp out/vmlinux dist/vmlinux
+          cp out/System.map dist/System.map
+          cp out/.config dist/metadata/a20_defconfig.config
 
-          # The ARM64 Image header is fixed at byte 0; its PE pointer is at 0x3c.
-          if data[0x38:0x3c] != b"ARM\x64":
-              raise SystemExit(
-                  "Invalid ARM64 Image header: magic at 0x38 is "
-                  + data[0x38:0x3c].hex()
-              )
+          find out/arch/arm64/boot/dts -type f -name '*.dtb' \
+            -exec cp {} dist/dtbs/ \;
+          find out/arch/arm64/boot/dts -type f -name '*.dtbo' \
+            -exec cp {} dist/dtbos/ \;
 
-          # head.S places the EFI PE/COFF header immediately after the 64-byte
-          # ARM64 header. Normalize the pointer in the final flat Image.
-          pe_offset = 0x40
-          if data[pe_offset:pe_offset + 4] != b"PE\0\0":
-              found = [
-                  hex(i) for i in range(0x40, min(len(data) - 3, 0x10000))
-                  if data[i:i + 4] == b"PE\0\0"
-              ]
-              raise SystemExit(
-                  "EFI PE/COFF signature missing at 0x40; candidates: "
-                  + (", ".join(found) if found else "none")
-              )
-
-          data[0x3c:0x40] = pe_offset.to_bytes(4, "little")
-          image.write_bytes(data)
-
-          check = image.read_bytes()
-          pointer = int.from_bytes(check[0x3c:0x40], "little")
-          assert pointer == 0x40 and check[pointer:pointer + 4] == b"PE\0\0"
-          print(f"ARM64 Image + EFI PE/COFF header OK at 0x{pointer:x}")
-          PY
-          mkdir -p dist/dtbs dist/modules
-          cp out/arch/arm64/boot/Image dist/vmlinuz-4.4.302
-          cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302.gz
-          find out/arch/arm64/boot/dts -type f -name '*.dtb' -exec cp {} dist/dtbs/ \;
-          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" \
+          make O=out ARCH="$ARCH" LLVM="$LLVM" \
+            CROSS_COMPILE="$CROSS_COMPILE" \
+            CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" \
             INSTALL_MOD_PATH="$GITHUB_WORKSPACE/dist/modules" modules_install
-          tar -czf alpine-a205w-4.4.302.tar.gz -C dist .
-          sha256sum alpine-a205w-4.4.302.tar.gz
 
-      - name: Upload artifact
+          {
+            echo "Project: Eureka Kernel"
+            echo "Branch: $GITHUB_REF_NAME"
+            echo "Commit: $GITHUB_SHA"
+            echo "Kernel: 4.4.302-p6 downstream"
+            echo "Device config: $DEFCONFIG (Samsung Galaxy A20 / SM-A205W)"
+            echo "Architecture: ARM64"
+            echo "Compiler: clang / LLVM toolchain"
+            echo "Boot format: raw ARM64 Image for U-Boot booti"
+            echo "EFI stub: not required; no EFI header patch applied"
+            echo "Root filesystem: Alpine Linux userspace via external initramfs"
+            echo "DTBs: native Eureka device trees in dtbs/"
+            echo "DT overlays: separate files in dtbos/"
+            sha256sum dist/Image dist/Image.gz
+          } | tee dist/metadata/BUILD-INFO.txt
+
+          tar -czf eureka-a205w-downstream-alpine-4.4.302.tar.gz -C dist .
+          sha256sum eureka-a205w-downstream-alpine-4.4.302.tar.gz
+
+      - name: Upload complete downstream kernel
         uses: actions/upload-artifact@v4
         with:
-          name: alpine-a205w-4.4.302
-          path: alpine-a205w-4.4.302.tar.gz
+          name: eureka-a205w-downstream-alpine-4.4.302
+          path: eureka-a205w-downstream-alpine-4.4.302.tar.gz
           if-no-files-found: error
           compression-level: 0
+          retention-days: 30
