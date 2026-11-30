@@ -1000,6 +1000,7 @@ static int __init exynos_powermode_init(void)
 arch_initcall(exynos_powermode_init);
 
 #if defined(CONFIG_SEC_PM) && defined(CONFIG_MUIC_NOTIFIER)
+static bool jig_is_attached;
 struct notifier_block cpuidle_muic_nb;
 
 static int exynos_cpuidle_muic_notifier(struct notifier_block *nb,
