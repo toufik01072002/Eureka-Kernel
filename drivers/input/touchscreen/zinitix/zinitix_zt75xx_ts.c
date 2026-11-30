@@ -761,7 +761,9 @@ extern int tui_force_close(uint32_t arg);
 struct bt532_ts_info *tui_tsp_info;
 #endif
 
+#if defined(CONFIG_EXYNOS_DECON_MDNIE_LITE) && defined(CONFIG_EXYNOS_DECON_7885)
 extern unsigned int lcdtype;
+#endif
 #ifdef CONFIG_FB_MSM_MDSS_SAMSUNG
 extern int get_lcd_attached(char *mode);
 #endif
@@ -9956,7 +9958,7 @@ static void bt532_run_rawdata(struct bt532_ts_info *info)
 	info->tsp_dump_lock = 0;
 }
 
-#if defined(CONFIG_TOUCHSCREEN_DUMP_MODE)
+#if defined(CONFIG_TOUCHSCREEN_DUMP_MODE) && defined(CONFIG_SEC_DEBUG)
 #include <linux/sec_debug.h>
 extern struct tsp_dump_callbacks dump_callbacks;
 static struct delayed_work *p_ghost_check;
@@ -10073,7 +10075,7 @@ static int bt532_ts_probe(struct i2c_client *client,
 		}
 #endif
 
-#ifdef CONFIG_EXYNOS_DECON_MDNIE_LITE
+#if defined(CONFIG_EXYNOS_DECON_MDNIE_LITE) && defined(CONFIG_EXYNOS_DECON_7885)
 		if (lcdtype == 0) {
 			input_err(true, &client->dev, "%s: lcd is not attached\n", __func__);
 			return -ENODEV;
@@ -10377,7 +10379,7 @@ static int bt532_ts_probe(struct i2c_client *client,
 
 	schedule_delayed_work(&info->work_read_info, msecs_to_jiffies(5000));
 
-#if defined(CONFIG_TOUCHSCREEN_DUMP_MODE)
+#if defined(CONFIG_TOUCHSCREEN_DUMP_MODE) && defined(CONFIG_SEC_DEBUG)
 	dump_callbacks.inform_dump = dump_tsp_log;
 	INIT_DELAYED_WORK(&info->ghost_check, bt532_check_rawdata);
 	p_ghost_check = &info->ghost_check;
@@ -10429,7 +10431,7 @@ err_no_platform_data:
 	if (IS_ENABLED(CONFIG_OF))
 		devm_kfree(&client->dev, (void *)pdata);
 
-#ifdef CONFIG_TOUCHSCREEN_DUMP_MODE
+#if defined(CONFIG_TOUCHSCREEN_DUMP_MODE) && defined(CONFIG_SEC_DEBUG)
 		p_ghost_check = NULL;
 #endif
 	input_info(true, &client->dev, "Failed to probe\n");
@@ -10455,7 +10457,7 @@ static int bt532_ts_remove(struct i2c_client *client)
 	kfree(info->raw_data);
 #endif
 
-#ifdef CONFIG_TOUCHSCREEN_DUMP_MODE
+#if defined(CONFIG_TOUCHSCREEN_DUMP_MODE) && defined(CONFIG_SEC_DEBUG)
 	p_ghost_check = NULL;
 #endif
 
