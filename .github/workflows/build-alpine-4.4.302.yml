@@ -119,3 +119,17 @@ jobs:
           path: alpine-a205w-4.4.302.tar.gz
           if-no-files-found: error
           compression-level: 0
+
+      - name: Patch EFI runtime (novamap) for Android EDK2
+        run: |
+          # 1. Empêcher l'appel à set_virtual_address_map() dans l'EFI stub (équivalent de efi=novamap)
+          find drivers/firmware/efi/ -name "*.c" -exec grep -l "set_virtual_address_map" {} + | while read f; do
+            echo "Patching $f"
+            sed -i 's/status = efi_call_runtime(set_virtual_address_map/status = EFI_SUCCESS; \/\/ efi_call_runtime(set_virtual_address_map/g' "$f"
+            sed -i 's/efi_call_runtime(set_virtual_address_map/EFI_SUCCESS; \/\/ efi_call_runtime(set_virtual_address_map/g' "$f"
+          done
+
+          # 2. Désactiver efi_virtmap_init() dans arm-runtime.c pour ne pas mapper les services runtime EDK2
+          if [ -f drivers/firmware/efi/arm-runtime.c ]; then
+            sed -i 's/if (!efi_enabled(EFI_BOOT))/if (1) return 0; if (!efi_enabled(EFI_BOOT))/g' drivers/firmware/efi/arm-runtime.c
+          fi
