@@ -436,8 +436,6 @@ restart:
 		h += softirq_bit - 1;
 		vec_nr = h - softirq_vec;
 		exynos_ss_irq(ESS_FLAG_SOFTIRQ, h->action, irqs_disabled(), ESS_FLAG_IN);
-		sl_softirq_entry(softirq_to_name[vec_nr], h->action);
-		sl_softirq_exit();
 		exynos_ss_irq(ESS_FLAG_SOFTIRQ, h->action, irqs_disabled(), ESS_FLAG_OUT);
 
 	handle_pending_softirqs(pending);
@@ -978,8 +976,6 @@ static void __tasklet_action(struct softirq_action *a,
 #endif
 				exynos_ss_irq(ESS_FLAG_SOFTIRQ_TASKLET,
 						t->func, irqs_disabled(), ESS_FLAG_IN);
-				sl_softirq_entry(softirq_to_name[TASKLET_SOFTIRQ], t->func);
-				sl_softirq_exit();
 				exynos_ss_irq(ESS_FLAG_SOFTIRQ_TASKLET,
 						t->func, irqs_disabled(), ESS_FLAG_OUT);
 #ifdef CONFIG_SEC_DUMP_SUMMARY
@@ -1078,8 +1074,6 @@ static void tasklet_hi_action(struct softirq_action *a)
 
 				exynos_ss_irq(ESS_FLAG_SOFTIRQ_HI_TASKLET,
 						t->func, irqs_disabled(), ESS_FLAG_IN);
-				sl_softirq_entry(softirq_to_name[HI_SOFTIRQ], t->func);
-				sl_softirq_exit();
 				exynos_ss_irq(ESS_FLAG_SOFTIRQ_HI_TASKLET,
 						t->func, irqs_disabled(), ESS_FLAG_OUT);
 	local_irq_enable();
