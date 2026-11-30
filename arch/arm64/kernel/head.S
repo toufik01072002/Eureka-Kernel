@@ -20,6 +20,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <linux/kconfig.h>
 #include <linux/linkage.h>
 #include <linux/init.h>
 #include <linux/irqchip/arm-gic-v3.h>
@@ -74,7 +75,7 @@ _head:
 	/*
 	 * DO NOT MODIFY. Image header expected by Linux boot-loaders.
 	 */
-#ifdef CONFIG_EFI
+#if defined(CONFIG_EFI) || defined(CONFIG_EFI_STUB)
 	/*
 	 * This add instruction has no meaningful effect except that
 	 * its opcode forms the magic "MZ" signature required by UEFI.
@@ -99,13 +100,13 @@ _head:
 	.byte	0x52
 	.byte	0x4d
 	.byte	0x64
-#ifdef CONFIG_EFI
+#if defined(CONFIG_EFI) || defined(CONFIG_EFI_STUB)
 	.long	pe_header - _head		// Offset to the PE header.
 #else
 	.word	0				// reserved
 #endif
 
-#ifdef CONFIG_EFI
+#if defined(CONFIG_EFI) || defined(CONFIG_EFI_STUB)
 	.globl	__efistub_stext_offset
 	.set	__efistub_stext_offset, stext - _head
 	.align 3
