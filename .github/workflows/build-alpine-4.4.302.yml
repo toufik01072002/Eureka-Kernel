@@ -48,64 +48,64 @@ jobs:
           # 3. Neutraliser la lecture Samsung de x1/x2 (PHYS_OFFSET=0) dans head.S lors d'un boot EFI
           sed -i 's/#ifdef CONFIG_RELOCATABLE_KERNEL/#if 0 \/\/ Disabled for EDK2 EFI boot/g' arch/arm64/kernel/head.S
 
-      - name: Patch defconfig for UEFI and Alpine Linux
-        run: |
-          CONFIG_FILE="arch/arm64/configs/${DEFCONFIG}"
-          test -f "$CONFIG_FILE"
-          ./scripts/config --file "$CONFIG_FILE" --enable EFI
-          ./scripts/config --file "$CONFIG_FILE" --enable EFI_STUB
-          ./scripts/config --file "$CONFIG_FILE" --enable DMI
-          ./scripts/config --file "$CONFIG_FILE" --enable FB_EFI
-          ./scripts/config --file "$CONFIG_FILE" --enable FB_SIMPLE
-          ./scripts/config --file "$CONFIG_FILE" --enable DEVTMPFS
-          ./scripts/config --file "$CONFIG_FILE" --enable DEVTMPFS_MOUNT
-          ./scripts/config --file "$CONFIG_FILE" --enable EXT4_FS
-          ./scripts/config --file "$CONFIG_FILE" --enable F2FS_FS
-          ./scripts/config --file "$CONFIG_FILE" --enable VFAT_FS
-          ./scripts/config --file "$CONFIG_FILE" --enable TMPFS
-          ./scripts/config --file "$CONFIG_FILE" --enable CGROUPS
-          ./scripts/config --file "$CONFIG_FILE" --enable NAMESPACES
-          ./scripts/config --file "$CONFIG_FILE" --disable ANDROID_PARANOID_NETWORK
-
-          # Désactiver les pilotes Samsung dépendants de S-Boot et KASLR/Relocatable
-          ./scripts/config --file "$CONFIG_FILE" --disable RELOCATABLE_KERNEL
-          ./scripts/config --file "$CONFIG_FILE" --disable RANDOMIZE_BASE
-          ./scripts/config --file "$CONFIG_FILE" --disable EXYNOS_SNAPSHOT
-          ./scripts/config --file "$CONFIG_FILE" --disable SEC_DEBUG
-          ./scripts/config --file "$CONFIG_FILE" --disable EXYNOS_ITMON
-          ./scripts/config --file "$CONFIG_FILE" --disable EXYNOS_BCM
-          ./scripts/config --file "$CONFIG_FILE" --disable EXYNOS_DECON_7885
-          ./scripts/config --file "$CONFIG_FILE" --disable FB_EXYNOS_FIMD_MC
-          ./scripts/config --file "$CONFIG_FILE" --disable EXYNOS_DPU
-          ./scripts/config --file "$CONFIG_FILE" --disable CMDLINE_FORCE
-          ./scripts/config --file "$CONFIG_FILE" --disable UH
-          ./scripts/config --file "$CONFIG_FILE" --disable UH_RKP
-          ./scripts/config --file "$CONFIG_FILE" --disable UH_LKMAUTH
-          ./scripts/config --file "$CONFIG_FILE" --disable TIMA
-          ./scripts/config --file "$CONFIG_FILE" --disable TIMA_LKMAUTH
-          ./scripts/config --file "$CONFIG_FILE" --disable KNOX_KAP
-          ./scripts/config --file "$CONFIG_FILE" --disable FIVE
-          ./scripts/config --file "$CONFIG_FILE" --disable PROCA
-          ./scripts/config --file "$CONFIG_FILE" --disable CPU_IDLE
-          ./scripts/config --file "$CONFIG_FILE" --disable EXYNOS_CPUIDLE
-          ./scripts/config --file "$CONFIG_FILE" --disable S3C2410_WATCHDOG
-
-          # Forcer le framebuffer simple (EDK2) et l'espace virtuel 48 bits
-          ./scripts/config --file "$CONFIG_FILE" --enable FB
-          ./scripts/config --file "$CONFIG_FILE" --enable FB_SIMPLE
-          ./scripts/config --file "$CONFIG_FILE" --enable FB_EFI
-          ./scripts/config --file "$CONFIG_FILE" --enable FRAMEBUFFER_CONSOLE
-          ./scripts/config --file "$CONFIG_FILE" --enable SECURITY_SELINUX
-          ./scripts/config --file "$CONFIG_FILE" --disable ARM64_VA_BITS_39
-          ./scripts/config --file "$CONFIG_FILE" --enable ARM64_VA_BITS_48
-          ./scripts/config --file "$CONFIG_FILE" --set-val ARM64_VA_BITS 48
-
-      - name: Configure kernel with Clang and ThinLTO
+      - name: Configure kernel for UEFI (EDK2) and Alpine Linux
         run: |
           mkdir -p out
           make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" "${DEFCONFIG}"
+
+          # Appliquer toutes les options directement sur out/.config
+          ./scripts/config --file out/.config --enable EFI
+          ./scripts/config --file out/.config --enable EFI_STUB
+          ./scripts/config --file out/.config --enable DMI
+          ./scripts/config --file out/.config --enable FB
+          ./scripts/config --file out/.config --enable FB_EFI
+          ./scripts/config --file out/.config --enable FB_SIMPLE
+          ./scripts/config --file out/.config --enable FRAMEBUFFER_CONSOLE
+
+          # Support Alpine Linux
+          ./scripts/config --file out/.config --enable DEVTMPFS
+          ./scripts/config --file out/.config --enable DEVTMPFS_MOUNT
+          ./scripts/config --file out/.config --enable EXT4_FS
+          ./scripts/config --file out/.config --enable F2FS_FS
+          ./scripts/config --file out/.config --enable VFAT_FS
+          ./scripts/config --file out/.config --enable TMPFS
+          ./scripts/config --file out/.config --enable CGROUPS
+          ./scripts/config --file out/.config --enable NAMESPACES
+          ./scripts/config --file out/.config --enable SECURITY_SELINUX
+          ./scripts/config --file out/.config --disable ANDROID_PARANOID_NETWORK
+
+          # Garder VA_BITS_39 (requis par les drivers Exynos 7885 4.4) et désactiver KASLR / Relocatable
+          ./scripts/config --file out/.config --enable ARM64_VA_BITS_39
+          ./scripts/config --file out/.config --disable ARM64_VA_BITS_48
+          ./scripts/config --file out/.config --disable RELOCATABLE_KERNEL
+          ./scripts/config --file out/.config --disable RANDOMIZE_BASE
+
+          # Désactiver les pilotes Samsung bloquants sous EDK2
+          ./scripts/config --file out/.config --disable EXYNOS_SNAPSHOT
+          ./scripts/config --file out/.config --disable SEC_DEBUG
+          ./scripts/config --file out/.config --disable EXYNOS_ITMON
+          ./scripts/config --file out/.config --disable EXYNOS_BCM
+          ./scripts/config --file out/.config --disable EXYNOS_DECON_7885
+          ./scripts/config --file out/.config --disable FB_EXYNOS_FIMD_MC
+          ./scripts/config --file out/.config --disable EXYNOS_DPU
+          ./scripts/config --file out/.config --disable CMDLINE_FORCE
+          ./scripts/config --file out/.config --disable UH
+          ./scripts/config --file out/.config --disable UH_RKP
+          ./scripts/config --file out/.config --disable TIMA
+          ./scripts/config --file out/.config --disable KNOX_KAP
+          ./scripts/config --file out/.config --disable FIVE
+          ./scripts/config --file out/.config --disable PROCA
+          ./scripts/config --file out/.config --disable CPU_IDLE
+          ./scripts/config --file out/.config --disable EXYNOS_CPUIDLE
+          ./scripts/config --file out/.config --disable S3C2410_WATCHDOG
+
+          # Résoudre les dépendances Kconfig
           make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+
+          # Afficher l'état réel des options critiques dans le log
           grep -E '^(CONFIG_EFI|CONFIG_EFI_STUB|CONFIG_RELOCATABLE_KERNEL|CONFIG_RANDOMIZE_BASE|CONFIG_UH|CONFIG_TIMA|CONFIG_ARM64_VA_BITS|CONFIG_FB_SIMPLE)=' out/.config || true
+
+          # Bloquer immédiatement le build si EFI ou EFI_STUB n'est pas actif
           grep -qx 'CONFIG_EFI=y' out/.config
           grep -qx 'CONFIG_EFI_STUB=y' out/.config
 
