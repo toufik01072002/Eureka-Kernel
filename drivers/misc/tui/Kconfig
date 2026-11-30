@@ -1,5 +1,6 @@
 config SAMSUNG_TUI
 	bool "TUI HW Handler"
+	depends on !SOC_EXYNOS7885 || EXYNOS_DECON_7885
 	default n
 	help
 		Provide methods for TUI such as acquisition of buffer
