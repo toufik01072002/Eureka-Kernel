@@ -4,92 +4,88 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-ARCH=arm64
-DEFCONFIG=exynos7885-a20_defconfig
 OUT="$ROOT_DIR/out"
 DIST="$ROOT_DIR/dist/alpine-uboot-a205w"
 JOBS="${JOBS:-$(nproc)}"
-TOOLCHAIN="$ROOT_DIR/toolchain"
-
-export ARCH
-export KBUILD_BUILD_USER="${KBUILD_BUILD_USER:-Eureka-Alpine}"
-export KBUILD_BUILD_HOST="${KBUILD_BUILD_HOST:-github-actions}"
-export LOCALVERSION="-alpine-uboot-a205w"
-export ANDROID_MAJOR_VERSION=r
-export PLATFORM_VERSION=11
-
-if [[ ! -x "$TOOLCHAIN/bin/clang" && ! -x "$TOOLCHAIN/bin/clang-14" ]]; then
-  echo "Clang toolchain missing at $TOOLCHAIN/bin" >&2
-  exit 1
-fi
-
-export PATH="$TOOLCHAIN/bin:$PATH"
-export LD_LIBRARY_PATH="$TOOLCHAIN/lib:${LD_LIBRARY_PATH:-}"
-
-if [[ -x "$TOOLCHAIN/bin/clang-14" ]]; then
-  CC="$TOOLCHAIN/bin/clang-14"
-else
-  CC="$TOOLCHAIN/bin/clang"
-fi
-
-CROSS_COMPILE=aarch64-linux-gnu-
-CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+DEFCONFIG=exynos7885-a20_defconfig
 COMMON_ARGS=(
-  -j"$JOBS"
   O="$OUT"
   ARCH=arm64
-  ANDROID_MAJOR_VERSION=r
-  LLVM_DIS=llvm-dis
-  AR=llvm-ar
-  NM=llvm-nm
-  LD=ld.lld
-  OBJDUMP=llvm-objdump
-  STRIP=llvm-strip
-  CC="$CC"
-  CLANG_TRIPLE=aarch64-linux-gnu-
-  CROSS_COMPILE="$CROSS_COMPILE"
-  CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32"
+  LLVM=1
+  CROSS_COMPILE=aarch64-linux-gnu-
+  CROSS_COMPILE_ARM32=arm-linux-gnueabi-
 )
+
+export ARCH=arm64
+export ANDROID_MAJOR_VERSION=r
+export KBUILD_BUILD_USER=Eureka-Alpine
+export KBUILD_BUILD_HOST=github-actions
+export LOCALVERSION=-alpine-uboot-a205w
 
 rm -rf "$OUT" "$DIST"
 mkdir -p "$OUT" "$DIST"
 
-echo "[1/5] Base Eureka A20 defconfig"
-make O="$OUT" ARCH=arm64 ANDROID_MAJOR_VERSION=r "$DEFCONFIG"
+echo "[1/5] Configure the complete Eureka A20 downstream kernel"
+make "${COMMON_ARGS[@]}" "$DEFCONFIG"
 
-echo "[2/5] Merge Alpine/U-Boot fragment"
+echo "[2/5] Merge Alpine userspace requirements"
 "$ROOT_DIR/scripts/kconfig/merge_config.sh" -m -O "$OUT" \
   "$OUT/.config" "$ROOT_DIR/configs/alpine/exynos7885-a20-uboot.fragment"
 make "${COMMON_ARGS[@]}" olddefconfig
 
 for symbol in CONFIG_BLK_DEV_INITRD CONFIG_RD_GZIP CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT CONFIG_MMC CONFIG_MMC_BLOCK CONFIG_MMC_DW_EXYNOS CONFIG_EXT4_FS CONFIG_PROC_FS CONFIG_SYSFS CONFIG_TMPFS CONFIG_SERIAL_SAMSUNG_CONSOLE; do
-  if ! grep -q "^${symbol}=y$" "$OUT/.config"; then
+  grep -q "^${symbol}=y$" "$OUT/.config" || {
     echo "Required kernel option is not enabled: $symbol" >&2
     exit 1
-  fi
+  }
 done
 
-echo "[3/5] Build native ARM64 Image, DTB container and all modules"
-make "${COMMON_ARGS[@]}" Image dtb.img modules
-
-echo "[4/5] Install modules into staging directory"
-make "${COMMON_ARGS[@]}" INSTALL_MOD_PATH="$OUT/modules-root" modules_install
+echo "[3/5] Build native ARM64 kernel, compressed image, DTBs and modules"
+make "${COMMON_ARGS[@]}" -j"$JOBS" Image Image.gz dtbs modules
 
 BOOT="$OUT/arch/arm64/boot"
 test -s "$BOOT/Image"
-test -s "$BOOT/dtb.img"
+test -s "$OUT/vmlinux"
+test -s "$OUT/System.map"
 
+echo "[4/5] Package raw DTBs and matching kernel modules"
+mkdir -p "$DIST/dtb" "$DIST/modules"
 cp "$BOOT/Image" "$DIST/Image"
-cp "$BOOT/dtb.img" "$DIST/dtb.img"
-mkdir -p "$DIST/dtb"
-find "$BOOT/dts" -type f -name '*.dtb' -exec cp --parents {} "$DIST/dtb/" \; 2>/dev/null || true
-
-if [[ -d "$OUT/modules-root" ]]; then
-  tar -C "$OUT/modules-root" -czf "$DIST/modules.tar.gz" .
-fi
+cp "$BOOT/Image.gz" "$DIST/Image.gz"
+cp "$OUT/vmlinux" "$DIST/vmlinux"
+cp "$OUT/System.map" "$DIST/System.map"
 cp "$OUT/.config" "$DIST/kernel.config"
-git rev-parse HEAD > "$DIST/source-commit.txt"
-printf 'device=Samsung SM-A205W\nsoc=Exynos7885\narch=arm64\ndefconfig=%s\nboot_protocol=U-Boot booti (Image + initramfs + one raw DTB from dist/dtb/; dtb.img is a packed container)\n' "$DEFCONFIG" > "$DIST/BUILD-INFO.txt"
 
-echo "[5/5] Output summary"
-find "$DIST" -maxdepth 3 -type f -printf '%P %s bytes\n' | sort
+if [[ ! -d "$BOOT/dts" ]]; then
+  echo "Kernel DTB output directory is missing" >&2
+  exit 1
+fi
+find "$BOOT/dts" -type f -name '*.dtb' -print -quit | grep -q . || {
+  echo "No raw DTB was generated" >&2
+  exit 1
+}
+find "$BOOT/dts" -type f -name '*.dtb' -exec cp --parents {} "$DIST/dtb/" \;
+find "$BOOT/dts" -type f -name '*.dtbo' -exec cp --parents {} "$DIST/dtb/" \; 2>/dev/null || true
+
+make "${COMMON_ARGS[@]}" -j"$JOBS" \
+  INSTALL_MOD_PATH="$DIST/modules" modules_install
+
+git rev-parse HEAD > "$DIST/source-commit.txt"
+{
+  echo "Project: Eureka Kernel"
+  echo "Device: Samsung SM-A205W / Exynos7885"
+  echo "Kernel: downstream 4.4.302-p6"
+  echo "Defconfig: $DEFCONFIG + Alpine U-Boot fragment"
+  echo "Architecture: ARM64"
+  echo "Bootloader chain: EDK2 -> U-Boot EFI application -> Linux"
+  echo "Linux boot protocol: U-Boot booti (raw Image + initramfs + raw FDT)"
+  echo "EFI stub: not required"
+  echo "Root filesystem: Alpine Linux on existing userdata filesystem"
+  sha256sum "$DIST/Image" "$DIST/Image.gz"
+} | tee "$DIST/BUILD-INFO.txt"
+
+tar -czf "$ROOT_DIR/eureka-a205w-alpine-uboot.tar.gz" -C "$DIST" .
+sha256sum "$ROOT_DIR/eureka-a205w-alpine-uboot.tar.gz"
+
+echo "[5/5] Build artifacts"
+find "$DIST" -type f -printf '%P %s bytes\n' | sort
