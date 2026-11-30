@@ -355,58 +355,22 @@ static int is_stack(struct proc_maps_private *priv,
 		vma->vm_end >= vma->vm_mm->start_stack;
 }
 
-#define print_vma_hex10(out, val, clz_fn) \
-({									\
-	const typeof(val) __val = val;					\
-	char *const __out = out;					\
-	size_t __len;							\
-									\
-	if (__val) {							\
-		__len = (sizeof(__val) * 8 - clz_fn(__val) + 3) / 4;	\
-		switch (__len) {					\
-		case 10:						\
-			__out[9] = hex_asc[(__val >>  0) & 0xf];	\
-			__out[8] = hex_asc[(__val >>  4) & 0xf];	\
-			__out[7] = hex_asc[(__val >>  8) & 0xf];	\
-			__out[6] = hex_asc[(__val >> 12) & 0xf];	\
-			__out[5] = hex_asc[(__val >> 16) & 0xf];	\
-			__out[4] = hex_asc[(__val >> 20) & 0xf];	\
-			__out[3] = hex_asc[(__val >> 24) & 0xf];	\
-			__out[2] = hex_asc[(__val >> 28) & 0xf];	\
-			__out[1] = hex_asc[(__val >> 32) & 0xf];	\
-			__out[0] = hex_asc[(__val >> 36) & 0xf];	\
-			break;						\
-		case 9:							\
-			__out[8] = hex_asc[(__val >>  0) & 0xf];	\
-			__out[7] = hex_asc[(__val >>  4) & 0xf];	\
-			__out[6] = hex_asc[(__val >>  8) & 0xf];	\
-			__out[5] = hex_asc[(__val >> 12) & 0xf];	\
-			__out[4] = hex_asc[(__val >> 16) & 0xf];	\
-			__out[3] = hex_asc[(__val >> 20) & 0xf];	\
-			__out[2] = hex_asc[(__val >> 24) & 0xf];	\
-			__out[1] = hex_asc[(__val >> 28) & 0xf];	\
-			__out[0] = hex_asc[(__val >> 32) & 0xf];	\
-			break;						\
-		default:						\
-			__out[7] = hex_asc[(__val >>  0) & 0xf];	\
-			__out[6] = hex_asc[(__val >>  4) & 0xf];	\
-			__out[5] = hex_asc[(__val >>  8) & 0xf];	\
-			__out[4] = hex_asc[(__val >> 12) & 0xf];	\
-			__out[3] = hex_asc[(__val >> 16) & 0xf];	\
-			__out[2] = hex_asc[(__val >> 20) & 0xf];	\
-			__out[1] = hex_asc[(__val >> 24) & 0xf];	\
-			__out[0] = hex_asc[(__val >> 28) & 0xf];	\
-			__len = 8;					\
-			break;						\
-		}							\
-	} else {							\
-		*(u64 *)__out = U64_C(0x3030303030303030);		\
-		__len = 8;						\
-	}								\
-									\
-	__len;								\
-})
-
+#define print_vma_hex16(out, val, clz_fn) \
+({ \
+	const typeof(val) __val = val; \
+	char *const __out = out; \
+	size_t __len, __i; \
+	if (__val) { \
+		__len = (sizeof(__val) * 8 - clz_fn(__val) + 3) / 4; \
+		if (__len < 8) \
+			__len = 8; \
+	} else { \
+		__len = 8; \
+	} \
+	for (__i = 0; __i < __len; __i++) \
+		__out[__len - __i - 1] = hex_asc[(__val >> (__i * 4)) & 0xf]; \
+	__len; \
+}) \
 #define print_vma_hex2(out, val) \
 ({									\
 	const typeof(val) __val = val;					\
@@ -427,19 +391,19 @@ static int show_vma_header_prefix(struct seq_file *m, unsigned long start,
 	char *out;
 
 	/* Set the overflow status to get more memory if there's no space */
-	if (seq_get_buf(m, &out) < 65) {
+	if (seq_get_buf(m, &out) < 83) {
 		seq_commit(m, -1);
 		return -ENOMEM;
 	}
 
-	/* Supports printing up to 40 bits per virtual address */
-	BUILD_BUG_ON(CONFIG_ARM64_VA_BITS > 40);
+	/* The formatter supports the full 64-bit address and file-offset width. */
+	BUILD_BUG_ON(CONFIG_ARM64_VA_BITS > 48);
 
-	len = print_vma_hex10(out, start, __builtin_clzl);
+	len = print_vma_hex16(out, start, __builtin_clzl);
 
 	out[len++] = '-';
 
-	len += print_vma_hex10(out + len, end, __builtin_clzl);
+	len += print_vma_hex16(out + len, end, __builtin_clzl);
 
 	out[len++] = ' ';
 	out[len++] = "-r"[!!(flags & VM_READ)];
@@ -448,7 +412,7 @@ static int show_vma_header_prefix(struct seq_file *m, unsigned long start,
 	out[len++] = "ps"[!!(flags & VM_MAYSHARE)];
 	out[len++] = ' ';
 
-	len += print_vma_hex10(out + len, pgoff, __builtin_clzll);
+	len += print_vma_hex16(out + len, pgoff, __builtin_clzll);
 
 	out[len++] = ' ';
 
