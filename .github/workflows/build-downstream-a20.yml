@@ -1,0 +1,132 @@
+name: Build Eureka downstream kernel — SM-A205W
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - a205w-alpine-kexec
+    paths:
+      - '.github/workflows/build-downstream-a20.yml'
+      - 'arch/arm64/configs/exynos7885-a20_defconfig'
+      - 'arch/arm64/boot/**'
+      - 'drivers/**'
+      - 'fs/**'
+      - 'kernel/**'
+      - 'mm/**'
+      - 'include/**'
+      - 'Makefile'
+      - 'build.sh'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eureka-downstream-a205w-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Compile Eureka R24U for Galaxy A20
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout Eureka kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: a205w-alpine-kexec
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential cpio flex \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi \
+            libelf-dev libssl-dev lld make \
+            python3 python3-dev rsync unzip zip zstd
+
+      - name: Install Eureka Clang toolchain
+        run: |
+          git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain
+          test -x toolchain/bin/clang
+          toolchain/bin/clang --version
+
+      - name: Configure SM-A205W downstream kernel
+        run: |
+          export ARCH=arm64
+          export ANDROID_MAJOR_VERSION=r
+          export PLATFORM_VERSION=11
+          export PATH="$PWD/toolchain/bin:$PATH"
+          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
+
+      - name: Build complete kernel, device trees and modules
+        run: |
+          export ARCH=arm64
+          export ANDROID_MAJOR_VERSION=r
+          export PLATFORM_VERSION=11
+          export LOCALVERSION=-Eureka-R24U-A205W
+          export KBUILD_BUILD_USER=GitHub-Actions
+          export KBUILD_BUILD_HOST=Eureka-SM-A205W
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib:${LD_LIBRARY_PATH:-}"
+          make -j"$(nproc)" O=out \
+            ARCH=arm64 \
+            ANDROID_MAJOR_VERSION=r \
+            CC=clang \
+            LD=ld.lld \
+            AR=llvm-ar \
+            NM=llvm-nm \
+            OBJCOPY=llvm-objcopy \
+            OBJDUMP=llvm-objdump \
+            STRIP=llvm-strip \
+            LLVM_DIS=llvm-dis \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image dtb.img dtbo.img modules
+
+      - name: Install kernel modules into artifact staging
+        run: |
+          mkdir -p artifacts/modules
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib:${LD_LIBRARY_PATH:-}"
+          make -j"$(nproc)" O=out ARCH=arm64 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            INSTALL_MOD_PATH="$PWD/artifacts/modules" modules_install
+
+      - name: Package downstream kernel outputs
+        run: |
+          mkdir -p artifacts/kernel
+          cp out/arch/arm64/boot/Image artifacts/kernel/Image
+          gzip -9 -c out/arch/arm64/boot/Image > artifacts/kernel/Image.gz
+          cp out/arch/arm64/boot/dtb.img artifacts/kernel/dtb.img
+          cp out/arch/arm64/boot/dtbo.img artifacts/kernel/dtbo.img
+          cp out/.config artifacts/kernel/a20_defconfig.config
+          cp out/System.map artifacts/kernel/System.map
+          cp out/vmlinux artifacts/kernel/vmlinux
+          {
+            echo "Project: Eureka Kernel"
+            echo "Base branch: R24U"
+            echo "Build branch: a205w-alpine-kexec"
+            echo "Device: Samsung SM-A205W / Exynos7885"
+            echo "Defconfig: exynos7885-a20_defconfig"
+            echo "Architecture: arm64"
+            echo "Compiler: vortex-clang"
+            echo "Kernel release:"
+            make -s O=out ARCH=arm64 kernelrelease
+            echo "Source commit: $GITHUB_SHA"
+          } > artifacts/BUILD-INFO.txt
+          tar -czf artifacts/Eureka-A205W-downstream-kernel.tar.gz \
+            -C artifacts kernel modules BUILD-INFO.txt
+
+      - name: Upload complete downstream kernel
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eureka-A205W-downstream-kernel
+          path: artifacts/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
