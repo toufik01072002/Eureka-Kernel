@@ -370,7 +370,8 @@ static int is_stack(struct proc_maps_private *priv,
 	for (__i = 0; __i < __len; __i++) \
 		__out[__len - __i - 1] = hex_asc[(__val >> (__i * 4)) & 0xf]; \
 	__len; \
-})#define print_vma_hex2(out, val) \
+})
+#define print_vma_hex2(out, val) \
 ({									\
 	const typeof(val) __val = val;					\
 	char *const __out = out;					\
