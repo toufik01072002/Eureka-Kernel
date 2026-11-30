@@ -60,7 +60,7 @@ jobs:
           make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
           grep -E '^(CONFIG_EFI|CONFIG_EFI_STUB|CONFIG_LTO_CLANG|CONFIG_THINLTO)=' out/.config
           grep -qx 'CONFIG_EFI=y' out/.config
-          grep -qx 'CONFIG_EFI_STUB=y'
+          grep -qx 'CONFIG_EFI_STUB=y' out/.config
 
       - name: Build kernel, DTBs and modules
         run: |
