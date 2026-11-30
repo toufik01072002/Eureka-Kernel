@@ -125,7 +125,7 @@ jobs:
           data = bytearray(image.read_bytes())
 
           # The ARM64 Image header is fixed at byte 0; its PE pointer is at 0x3c.
-          if data[0x38:0x3c] != b"ARM\\x64":
+          if data[0x38:0x3c] != b"ARM\x64":
               raise SystemExit(
                   "Invalid ARM64 Image header: magic at 0x38 is "
                   + data[0x38:0x3c].hex()
@@ -134,10 +134,10 @@ jobs:
           # head.S places the EFI PE/COFF header immediately after the 64-byte
           # ARM64 header. Normalize the pointer in the final flat Image.
           pe_offset = 0x40
-          if data[pe_offset:pe_offset + 4] != b"PE\\0\\0":
+          if data[pe_offset:pe_offset + 4] != b"PE\0\0":
               found = [
                   hex(i) for i in range(0x40, min(len(data) - 3, 0x10000))
-                  if data[i:i + 4] == b"PE\\0\\0"
+                  if data[i:i + 4] == b"PE\0\0"
               ]
               raise SystemExit(
                   "EFI PE/COFF signature missing at 0x40; candidates: "
@@ -149,7 +149,7 @@ jobs:
 
           check = image.read_bytes()
           pointer = int.from_bytes(check[0x3c:0x40], "little")
-          assert pointer == 0x40 and check[pointer:pointer + 4] == b"PE\\0\\0"
+          assert pointer == 0x40 and check[pointer:pointer + 4] == b"PE\0\0"
           print(f"ARM64 Image + EFI PE/COFF header OK at 0x{pointer:x}")
           PY
           mkdir -p dist/dtbs dist/modules
