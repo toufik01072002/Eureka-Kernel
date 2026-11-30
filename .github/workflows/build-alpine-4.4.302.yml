@@ -71,7 +71,7 @@ jobs:
           set -e
           test -s out/arch/arm64/boot/Image
           test -s out/arch/arm64/boot/Image.gz
-          python3 -c 'from pathlib import Path; d=Path("out/arch/arm64/boot/Image").read_bytes(); p=int.from_bytes(d[0x3c:0x40], "little"); assert d[p:p+4] == b"PE\\0\\0", f"EFI PE/COFF header absent at 0x{p:x}"; print(f"EFI PE/COFF header OK at 0x{p:x}")'
+          python3 -c 'from pathlib import Path; d=Path("out/arch/arm64/boot/Image").read_bytes(); p=int.from_bytes(d[0x3c:0x40], "little"); assert d[p:p+4] == b"PE\0\0", f"EFI PE/COFF header absent at 0x{p:x}"; print(f"EFI PE/COFF header OK at 0x{p:x}")'
           mkdir -p dist/dtbs dist/modules
           cp out/arch/arm64/boot/Image dist/vmlinuz-4.4.302
           cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302.gz
