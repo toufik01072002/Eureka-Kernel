@@ -33,7 +33,7 @@ jobs:
 
       - name: Patch defconfig for UEFI and Alpine Linux
         run: |
-          CONFIG_FILE="arch/arm64/configs/${DEFCONFIG}"
+          CONFIG_FILE="arch/arm64/configs/${DEFCONFIG}"test -f "$CONFIG_FILE"
           test -f "$CONFIG_FILE"
           ./scripts/config --file "$CONFIG_FILE" --enable EFI
           ./scripts/config --file "$CONFIG_FILE" --enable EFI_STUB
