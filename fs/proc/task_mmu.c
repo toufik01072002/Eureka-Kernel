@@ -355,13 +355,13 @@ static int is_stack(struct proc_maps_private *priv,
 		vma->vm_end >= vma->vm_mm->start_stack;
 }
 
-#define print_vma_hex16(out, val, clz_fn) \
+#define print_vma_hex16(out, val) \
 ({ \
-	const typeof(val) __val = val; \
-	char *const __out = out; \
+	const typeof(val) __val = (val); \
+	char *const __out = (out); \
 	size_t __len, __i; \
 	if (__val) { \
-		__len = (sizeof(__val) * 8 - clz_fn(__val) + 3) / 4; \
+		__len = (64 - __builtin_clzll((unsigned long long)__val) + 3) / 4; \
 		if (__len < 8) \
 			__len = 8; \
 	} else { \
@@ -370,8 +370,7 @@ static int is_stack(struct proc_maps_private *priv,
 	for (__i = 0; __i < __len; __i++) \
 		__out[__len - __i - 1] = hex_asc[(__val >> (__i * 4)) & 0xf]; \
 	__len; \
-}) \
-#define print_vma_hex2(out, val) \
+})#define print_vma_hex2(out, val) \
 ({									\
 	const typeof(val) __val = val;					\
 	char *const __out = out;					\
@@ -399,11 +398,11 @@ static int show_vma_header_prefix(struct seq_file *m, unsigned long start,
 	/* The formatter supports the full 64-bit address and file-offset width. */
 	BUILD_BUG_ON(CONFIG_ARM64_VA_BITS > 48);
 
-	len = print_vma_hex16(out, start, __builtin_clzl);
+	len = print_vma_hex16(out, start);
 
 	out[len++] = '-';
 
-	len += print_vma_hex16(out + len, end, __builtin_clzl);
+	len += print_vma_hex16(out + len, end);
 
 	out[len++] = ' ';
 	out[len++] = "-r"[!!(flags & VM_READ)];
@@ -412,7 +411,7 @@ static int show_vma_header_prefix(struct seq_file *m, unsigned long start,
 	out[len++] = "ps"[!!(flags & VM_MAYSHARE)];
 	out[len++] = ' ';
 
-	len += print_vma_hex16(out + len, pgoff, __builtin_clzll);
+	len += print_vma_hex16(out + len, pgoff);
 
 	out[len++] = ' ';
 
