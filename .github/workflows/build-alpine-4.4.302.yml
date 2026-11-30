@@ -58,18 +58,23 @@ jobs:
           mkdir -p out
           make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" "${DEFCONFIG}"
           make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
-          grep -E '^(CONFIG_LTO_CLANG|CONFIG_THINLTO)=' out/.config || true
+          grep -E '^(CONFIG_EFI|CONFIG_EFI_STUB|CONFIG_LTO_CLANG|CONFIG_THINLTO)=' out/.config
+          grep -qx 'CONFIG_EFI=y' out/.config
+          grep -qx 'CONFIG_EFI_STUB=y'
 
       - name: Build kernel, DTBs and modules
         run: |
-          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)" Image.gz dtbs modules
+          make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" -j"$(nproc)" Image Image.gz dtbs modules
 
       - name: Package output
         run: |
           set -e
+          test -s out/arch/arm64/boot/Image
           test -s out/arch/arm64/boot/Image.gz
+          python3 -c 'from pathlib import Path; d=Path("out/arch/arm64/boot/Image").read_bytes(); p=int.from_bytes(d[0x3c:0x40], "little"); assert d[p:p+4] == b"PE\\0\\0", f"EFI PE/COFF header absent at 0x{p:x}"; print(f"EFI PE/COFF header OK at 0x{p:x}")'
           mkdir -p dist/dtbs dist/modules
-          cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302
+          cp out/arch/arm64/boot/Image dist/vmlinuz-4.4.302
+          cp out/arch/arm64/boot/Image.gz dist/vmlinuz-4.4.302.gz
           find out/arch/arm64/boot/dts -type f -name '*.dtb' -exec cp {} dist/dtbs/ \;
           make O=out ARCH="$ARCH" LLVM="$LLVM" CROSS_COMPILE="$CROSS_COMPILE" \
             INSTALL_MOD_PATH="$GITHUB_WORKSPACE/dist/modules" modules_install
