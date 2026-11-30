@@ -101,7 +101,7 @@ _head:
 	.byte	0x4d
 	.byte	0x64
 #if 1 /* Alpine A205W: always emit the EFI PE/COFF header */
-	.long	pe_header - _head		// Offset to the PE header.
+	.long	0x40				// PE header follows the 64-byte ARM64 Image header.
 #else
 	.word	0				// reserved
 #endif
