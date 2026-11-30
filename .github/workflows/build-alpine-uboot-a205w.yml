@@ -1,0 +1,53 @@
+name: Build Eureka downstream kernel for Alpine U-Boot
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/alpine-uboot-a205w
+    paths:
+      - "arch/**"
+      - "drivers/**"
+      - "include/**"
+      - "kernel/**"
+      - "mm/**"
+      - "fs/**"
+      - "configs/alpine/**"
+      - "scripts/build-alpine-uboot-a205w.sh"
+      - ".github/workflows/build-alpine-uboot-a205w.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout Eureka downstream source
+        uses: actions/checkout@v4
+        with:
+          ref: feature/alpine-uboot-a205w
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential flex libelf-dev libssl-dev \
+            libncurses-dev lz4 cpio rsync python3 device-tree-compiler dwarves
+
+      - name: Get Eureka-compatible Clang toolchain
+        run: git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain
+
+      - name: Build complete downstream kernel
+        env:
+          JOBS: 2
+        run: bash scripts/build-alpine-uboot-a205w.sh
+
+      - name: Publish U-Boot kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: eureka-a205w-alpine-uboot-${{ github.run_number }}
+          path: dist/alpine-uboot-a205w/
+          if-no-files-found: error
+          retention-days: 30
