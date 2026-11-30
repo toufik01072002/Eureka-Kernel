@@ -89,7 +89,7 @@ if [[ -d "$OUT/modules-root" ]]; then
 fi
 cp "$OUT/.config" "$DIST/kernel.config"
 git rev-parse HEAD > "$DIST/source-commit.txt"
-printf 'device=Samsung SM-A205W\nsoc=Exynos7885\narch=arm64\ndefconfig=%s\nboot_protocol=U-Boot booti (Image + initramfs + raw DTB)\n' "$DEFCONFIG" > "$DIST/BUILD-INFO.txt"
+printf 'device=Samsung SM-A205W\nsoc=Exynos7885\narch=arm64\ndefconfig=%s\nboot_protocol=U-Boot booti (Image + initramfs + one raw DTB from dist/dtb/; dtb.img is a packed container)\n' "$DEFCONFIG" > "$DIST/BUILD-INFO.txt"
 
 echo "[5/5] Output summary"
 find "$DIST" -maxdepth 3 -type f -printf '%P %s bytes\n' | sort
