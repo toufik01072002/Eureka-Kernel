@@ -4,6 +4,15 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+# This target is a raw ARM64 Image loaded by U-Boot booti, not a Linux EFI stub.
+# Restore the standard ARM64 Image header instead of forcing the PE entry symbol.
+sed -i 's|^#if 1 /\* Alpine A205W: always emit the EFI PE/COFF header \*/|#ifdef CONFIG_EFI|' \
+  arch/arm64/kernel/head.S
+if grep -q '^#if 1 /\* Alpine A205W: always emit the EFI PE/COFF header \*/' arch/arm64/kernel/head.S; then
+  echo "Forced EFI PE header remains in ARM64 head.S" >&2
+  exit 1
+fi
+
 OUT="$ROOT_DIR/out"
 DIST="$ROOT_DIR/dist/alpine-uboot-a205w"
 JOBS="${JOBS:-$(nproc)}"
