@@ -10310,7 +10310,12 @@ static const struct power_supply_desc ps_power_supply_desc = {
 };
 
 #if !defined(CONFIG_SEC_FACTORY)
-extern bool sales_code_is(char* str);
+/* SEC_CLASS is disabled in some EDK2 builds; keep the VZW override optional. */
+bool __weak sales_code_is(char *str)
+{
+	(void)str;
+	return false;
+}
 #endif
 static int sec_battery_probe(struct platform_device *pdev)
 {
