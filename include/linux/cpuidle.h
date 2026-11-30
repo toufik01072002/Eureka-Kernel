@@ -224,11 +224,6 @@ static inline int cpuidle_use_deepest_state_mask(const struct cpumask *target,
 {
 	return -ENODEV;
 }
-static inline int cpuidle_use_deepest_state_mask(const struct cpumask *target,
-						 bool enable)
-{
-	return -ENODEV;
-}
 #endif
 
 /* kernel/sched/idle.c */
