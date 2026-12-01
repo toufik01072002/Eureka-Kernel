@@ -9,6 +9,7 @@ on:
       - 'arch/arm64/configs/exynos7885-a20_defconfig'
       - 'arch/arm64/configs/full/exynos7885-a20_defconfig'
       - 'arch/arm64/boot/dts/exynos/**'
+      - 'arch/arm64/kernel/head.S'
 
 permissions:
   contents: read
