@@ -75,7 +75,7 @@ _head:
 	/*
 	 * DO NOT MODIFY. Image header expected by Linux boot-loaders.
 	 */
-#if 1 /* Alpine A205W: always emit the EFI PE/COFF header */
+#ifdef CONFIG_EFI
 	/*
 	 * This add instruction has no meaningful effect except that
 	 * its opcode forms the magic "MZ" signature required by UEFI.
@@ -100,13 +100,13 @@ _head:
 	.byte	0x52
 	.byte	0x4d
 	.byte	0x64
-#if 1 /* Alpine A205W: always emit the EFI PE/COFF header */
+#ifdef CONFIG_EFI
 	.long	0x40				// PE header follows the 64-byte ARM64 Image header.
 #else
 	.word	0				// reserved
 #endif
 
-#if 1 /* Alpine A205W: always emit the EFI PE/COFF header */
+#ifdef CONFIG_EFI
 	.globl	__efistub_stext_offset
 	.set	__efistub_stext_offset, stext - _head
 	.align 3
