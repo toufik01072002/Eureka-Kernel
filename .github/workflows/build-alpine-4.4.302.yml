@@ -88,6 +88,56 @@ jobs:
             CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" \
             -j"$(nproc)" Image Image.gz dtbs modules
 
+      - name: Build Alpine initramfs for userdata rootfs handoff
+        run: |
+          set -e
+          ALPINE_VERSION=3.24.4
+          INITRD="$GITHUB_WORKSPACE/initramfs"
+          mkdir -p "$INITRD"
+          curl -fL "https://dl-cdn.alpinelinux.org/alpine/v3.24/releases/aarch64/alpine-minirootfs-${ALPINE_VERSION}-aarch64.tar.gz" -o /tmp/alpine-minirootfs.tar.gz
+          tar -xzf /tmp/alpine-minirootfs.tar.gz -C "$INITRD"
+          mkdir -p "$INITRD/dev" "$INITRD/proc" "$INITRD/sys" "$INITRD/run" "$INITRD/mnt/userdata"
+          cat > "$INITRD/init" <<'EOF'
+          #!/bin/sh
+          export PATH=/sbin:/bin:/usr/sbin:/usr/bin
+          mount -t devtmpfs devtmpfs /dev
+          mount -t proc proc /proc
+          mount -t sysfs sysfs /sys
+          echo "[initramfs] Alpine SM-A205W: démarrage"
+          ROOT=/mnt/userdata/media/0/UEFI/ALP/rootfs
+          n=0
+          while [ ! -b /dev/mmcblk0p33 ] && [ "$n" -lt 30 ]; do
+            sleep 1
+            n=$((n + 1))
+          done
+          if [ ! -b /dev/mmcblk0p33 ]; then
+            echo "[initramfs] ERREUR: /dev/mmcblk0p33 absent"
+            exec sh
+          fi
+          mount -t ext4 -o rw /dev/mmcblk0p33 /mnt/userdata
+          if [ $? -ne 0 ]; then
+            echo "[initramfs] ERREUR: montage userdata ext4 impossible"
+            exec sh
+          fi
+          if [ ! -x "$ROOT/sbin/init" ]; then
+            echo "[initramfs] ERREUR: rootfs absent: $ROOT/sbin/init"
+            exec sh
+          fi
+          mount --move /dev "$ROOT/dev"
+          mount --move /proc "$ROOT/proc"
+          mount --move /sys "$ROOT/sys"
+          echo "[initramfs] rootfs trouvé, switch_root"
+          exec switch_root "$ROOT" /sbin/init
+          echo "[initramfs] ERREUR: switch_root a échoué"
+          exec sh
+          EOF
+          chmod 0755 "$INITRD/init"
+          mkdir -p dist
+          (cd "$INITRD" && find . -print0 | sort -z | cpio --null -o --format=newc 2>/dev/null | gzip -9) > dist/initramfs-alpine
+          test -s dist/initramfs-alpine
+          gzip -t dist/initramfs-alpine
+          ls -lh dist/initramfs-alpine
+
       - name: Package kernel, device trees, modules and build config
         run: |
           set -e
