@@ -167,62 +167,6 @@ jobs:
           if-no-files-found: error
  /tmp/kexec-mod/kernel/kexec_drv.c
 
-          make -C /tmp/kexec-mod/kernel \
-            KDIR="$GITHUB_WORKSPACE" \
-            ARCH=arm64 LLVM=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CLANG_TRIPLE=aarch64-linux-gnu-
-
-          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-
-          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
-          test -s /tmp/kexec-mod/user/redir.so
-
-      - name: Build static ARM64 kexec-tools
-        run: |
-          set -euxo pipefail
-          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
-          tar -xf kexec-tools-2.0.32.tar.xz
-          cd kexec-tools-2.0.32
-
-          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          TARGET_CC=aarch64-linux-gnu-gcc \
-          TARGET_LD=aarch64-linux-gnu-ld \
-          BUILD_CC=gcc \
-          LDFLAGS="-static" \
-          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
-
-          make -j"$(nproc)"
-          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
-
-          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
-          test -n "$KEXEC_BIN"
-          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
-          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
-          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
-          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
-
-      - name: Package and validate ARM64 artifacts
-        run: |
-          set -euxo pipefail
-          mkdir -p out
-          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
-          install -D /tmp/kexec-mod/user/redir.so out/redir.so
-          test -s out/kexec
-          test -s out/kexec_mod_arm64.ko
-          test -s out/redir.so
-          file out/*
-          sha256sum out/* | tee out/SHA256SUMS
-
-      - name: Upload compiled artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: kexec-a20-eureka-R24U
-          path: out/
-          if-no-files-found: error
- /tmp/kexec-mod/kernel/kexec_drv.c
-
           # Linux 4.4 predates the newer LSM hook used by kexec-mod.
           python3 - <<'PY'
           from pathlib import Path
@@ -240,66 +184,6 @@ jobs:
           p.write_text(s)
           PY
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
-
-          # Add the ELF machine value missing from this vendor UAPI header.
-          grep -q '^#define KEXEC_ARCH_AARCH64' include/uapi/linux/kexec.h ||
-            sed -i '/^#define KEXEC_ARCH                    KEXEC_ARCH_AARCH64$/i #define KEXEC_ARCH_AARCH64 (183 << 16)' arch/arm64/include/asm/kexec.h
-
-          make -C /tmp/kexec-mod/kernel \
-            KDIR="$GITHUB_WORKSPACE" \
-            ARCH=arm64 LLVM=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CLANG_TRIPLE=aarch64-linux-gnu-
-
-          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-
-          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
-          test -s /tmp/kexec-mod/user/redir.so
-
-      - name: Build static ARM64 kexec-tools
-        run: |
-          set -euxo pipefail
-          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
-          tar -xf kexec-tools-2.0.32.tar.xz
-          cd kexec-tools-2.0.32
-
-          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          TARGET_CC=aarch64-linux-gnu-gcc \
-          TARGET_LD=aarch64-linux-gnu-ld \
-          BUILD_CC=gcc \
-          LDFLAGS="-static" \
-          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
-
-          make -j"$(nproc)"
-          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
-
-          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
-          test -n "$KEXEC_BIN"
-          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
-          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
-          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
-          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
-
-      - name: Package and validate ARM64 artifacts
-        run: |
-          set -euxo pipefail
-          mkdir -p out
-          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
-          install -D /tmp/kexec-mod/user/redir.so out/redir.so
-          test -s out/kexec
-          test -s out/kexec_mod_arm64.ko
-          test -s out/redir.so
-          file out/*
-          sha256sum out/* | tee out/SHA256SUMS
-
-      - name: Upload compiled artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: kexec-a20-eureka-R24U
-          path: out/
-          if-no-files-found: error
- /tmp/kexec-mod/kernel/kexec_drv.c
 
           make -C /tmp/kexec-mod/kernel \
             KDIR="$GITHUB_WORKSPACE" \
