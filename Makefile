@@ -1696,6 +1696,9 @@ prepare:
 scripts: ;
 endif # KBUILD_EXTMOD
 
+# Keep prepare0 phony for external ARM64 module builds (vdso_prepare).
+PHONY += prepare0
+
 clean: $(clean-dirs)
 	$(call cmd,rmdirs)
 	$(call cmd,rmfiles)
