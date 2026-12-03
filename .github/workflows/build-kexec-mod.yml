@@ -102,6 +102,11 @@ jobs:
           set -euxo pipefail
           git clone --depth=1 https://github.com/fabianishere/kexec-mod.git /tmp/kexec-mod
 
+          # kexec-mod includes crash_core.h, introduced after this Linux 4.4 tree;
+          # it uses no declarations from that header, so drop the unused include.
+          sed -i '/^[[:space:]]*#include <linux\/crash_core\.h>[[:space:]]*$/d' /tmp/kexec-mod/kernel/kexec.h
+          ! grep -n '#include <linux/crash_core.h>' /tmp/kexec-mod/kernel/kexec.h
+
           make -C /tmp/kexec-mod/kernel \
             KDIR="$GITHUB_WORKSPACE" \
             ARCH=arm64 LLVM=1 \
