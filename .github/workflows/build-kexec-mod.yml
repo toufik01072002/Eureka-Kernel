@@ -111,7 +111,140 @@ jobs:
           # Linux 4.4 does not pull copy_from_user() into this translation
           # unit through the newer header chain; include its owning header.
           sed -i '/^#include <linux\/reboot.h>$/a #include <linux/uaccess.h>' /tmp/kexec-mod/kernel/kexec_drv.c
-          grep -q '^#include <linux/uaccess.h>$' /tmp/kexec-mod/kernel/kexec_drv.c
+          grep -q '^#include <linux/uaccess.h>            KDIR="$GITHUB_WORKSPACE" \
+            ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CLANG_TRIPLE=aarch64-linux-gnu-
+
+          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+
+          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
+          test -s /tmp/kexec-mod/user/redir.so
+
+      - name: Build static ARM64 kexec-tools
+        run: |
+          set -euxo pipefail
+          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
+          tar -xf kexec-tools-2.0.32.tar.xz
+          cd kexec-tools-2.0.32
+
+          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          TARGET_CC=aarch64-linux-gnu-gcc \
+          TARGET_LD=aarch64-linux-gnu-ld \
+          BUILD_CC=gcc \
+          LDFLAGS="-static" \
+          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
+
+          make -j"$(nproc)"
+          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
+
+          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
+          test -n "$KEXEC_BIN"
+          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
+          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
+          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
+          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
+
+      - name: Package and validate ARM64 artifacts
+        run: |
+          set -euxo pipefail
+          mkdir -p out
+          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
+          install -D /tmp/kexec-mod/user/redir.so out/redir.so
+          test -s out/kexec
+          test -s out/kexec_mod_arm64.ko
+          test -s out/redir.so
+          file out/*
+          sha256sum out/* | tee out/SHA256SUMS
+
+      - name: Upload compiled artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kexec-a20-eureka-R24U
+          path: out/
+          if-no-files-found: error
+ /tmp/kexec-mod/kernel/kexec_drv.c
+
+          # Eureka is based on Linux 4.4: the newer LSM kexec-load hook
+          # (security_kernel_load_data) and its LOADING_KEXEC_IMAGE enum do
+          # not exist there. Keep the legacy CAP_SYS_BOOT authorization.
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path("/tmp/kexec-mod/kernel/kexec.c")
+          s = p.read_text()
+          s, n = re.subn(
+              r'\n\tint result;\n\n\t/\* Permit LSMs and IMA to fail the kexec \*/\n'
+              r'\tresult = security_kernel_load_data\(LOADING_KEXEC_IMAGE\);\n'
+              r'\tif \(result < 0\)\n\t\treturn result;\n',
+              '\\n',
+              s,
+              count=1
+          )
+          if n != 1:
+              raise SystemExit("Linux 4.4 compatibility patch did not match kexec_load_check()")
+          p.write_text(s)
+          PY
+          ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
+
+          # Linux 4.4 UAPI may not define the ELF AArch64 kexec architecture.
+          grep -q '^#define KEXEC_ARCH                    KEXEC_ARCH_AARCH64            KDIR="$GITHUB_WORKSPACE" \
+            ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CLANG_TRIPLE=aarch64-linux-gnu-
+
+          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+
+          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
+          test -s /tmp/kexec-mod/user/redir.so
+
+      - name: Build static ARM64 kexec-tools
+        run: |
+          set -euxo pipefail
+          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
+          tar -xf kexec-tools-2.0.32.tar.xz
+          cd kexec-tools-2.0.32
+
+          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          TARGET_CC=aarch64-linux-gnu-gcc \
+          TARGET_LD=aarch64-linux-gnu-ld \
+          BUILD_CC=gcc \
+          LDFLAGS="-static" \
+          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
+
+          make -j"$(nproc)"
+          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
+
+          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
+          test -n "$KEXEC_BIN"
+          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
+          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
+          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
+          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
+
+      - name: Package and validate ARM64 artifacts
+        run: |
+          set -euxo pipefail
+          mkdir -p out
+          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
+          install -D /tmp/kexec-mod/user/redir.so out/redir.so
+          test -s out/kexec
+          test -s out/kexec_mod_arm64.ko
+          test -s out/redir.so
+          file out/*
+          sha256sum out/* | tee out/SHA256SUMS
+
+      - name: Upload compiled artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kexec-a20-eureka-R24U
+          path: out/
+          if-no-files-found: error
+ arch/arm64/include/asm/kexec.h
+          grep -q '^#define KEXEC_ARCH_AARCH64' include/uapi/linux/kexec.h || \
+            sed -i '/^#define KEXEC_ARCH                    KEXEC_ARCH_AARCH64$/i #ifndef KEXEC_ARCH_AARCH64\\n#define KEXEC_ARCH_AARCH64 (183 << 16)\\n#endif' arch/arm64/include/asm/kexec.h
 
           make -C /tmp/kexec-mod/kernel \
             KDIR="$GITHUB_WORKSPACE" \
