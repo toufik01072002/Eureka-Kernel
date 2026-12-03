@@ -64,7 +64,8 @@ jobs:
         run: |
           export PATH="$PWD/toolchain/bin:$PATH"
           export LD_LIBRARY_PATH="$PWD/toolchain/lib:$LD_LIBRARY_PATH"
-          git clone --depth=1 https://github.com /tmp/kexec-mod
+          git clone --depth=1 https://github.com/fabianishere/kexec-mod.git /tmp/kexec-mod
+          python3 .github/scripts/patch-kexec-mod.py
 
           make -C /tmp/kexec-mod ARCH=arm64 \
             LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
@@ -72,7 +73,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             KDIR=$PWD/out
 
-          modinfo /tmp/kexec-mod/kexec_mod_arm64.ko
+          modinfo /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
 
       - name: Package module & static kexec binary
         run: |
