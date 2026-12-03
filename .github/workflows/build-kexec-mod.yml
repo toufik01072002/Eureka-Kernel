@@ -107,7 +107,7 @@ jobs:
           sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
           test -s /drivers/misc/tzdev/3.0/startup.tzar
           # Use the native SM-A205/A20 defconfig used by build.sh.
-          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- ANDROID_MAJOR_VERSION=11 exynos7885-a20_defconfig
+          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
           "$GITHUB_WORKSPACE/scripts/config" --enable MODVERSIONS
           "$GITHUB_WORKSPACE/scripts/config" --set-str LOCALVERSION "-p6-Eureka-R24U-KSU_R24U"
           "$GITHUB_WORKSPACE/scripts/config" --disable LOCALVERSION_AUTO
