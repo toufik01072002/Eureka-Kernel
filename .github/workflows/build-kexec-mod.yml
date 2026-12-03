@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/build-kexec-mod.yml'
       - 'eureka_current.config'
+      - 'drivers/misc/tzdev/3.0/Makefile'
 
 permissions:
   contents: read
