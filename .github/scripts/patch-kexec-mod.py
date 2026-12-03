@@ -64,6 +64,10 @@ s = p.read_text()
 anchor = "#include <asm/sysreg.h>\n"
 compat = """#include <asm/sysreg.h>
 
+#ifndef SCTLR_ELx_FLAGS
+#define SCTLR_ELx_FLAGS 0x100f
+#endif
+
 .macro raw_dcache_line_size, reg, tmp
         dcache_line_size \\reg, \\tmp
 .endm
