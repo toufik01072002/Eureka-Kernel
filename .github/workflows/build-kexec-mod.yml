@@ -33,6 +33,9 @@ jobs:
           export ARCH=arm64
           export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"
 
+          # tz_deploy_tzar embeds startup.tzar via the absolute /drivers path.
+          sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
+
           make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
           scripts/config --file out/.config --set-str LOCALVERSION "-p6-Eureka-R24U-KSU_R24U"
           scripts/config --file out/.config --disable LOCALVERSION_AUTO
