@@ -1,0 +1,60 @@
+name: Build kexec_mod_arm64 for Eureka Kernel (SM-A205W)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/build-kexec-mod.yml'
+      - 'eureka_current.config'
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies & ARM64 toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential cpio flex git libelf-dev \
+            libncurses5-dev libssl-dev python3 wget xz-utils gcc-aarch64-linux-gnu
+
+      - name: Clone Eureka Kernel sources (Exynos7885 4.4.y)
+        run: |
+          git clone --depth=1 https://github.com kernel_eureka
+
+      - name: Clone fabianishere/kexec-mod
+        run: |
+          git clone --depth=1 https://github.com kexec-mod
+
+      - name: Prepare Eureka Kernel & Module.symvers
+        working-directory: kernel_eureka
+        run: |
+          cp ../eureka_current.config .config
+          sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"/' .config
+          sed -i 's/^CONFIG_LOCALVERSION_AUTO=.*/# CONFIG_LOCALVERSION_AUTO is not set/' .config
+
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) modules_prepare
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) modules
+
+      - name: Build kexec_mod_arm64.ko
+        working-directory: kexec-mod
+        run: |
+          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=../kernel_eureka
+          modinfo kexec_mod_arm64.ko
+
+      - name: Download static kexec binary (aarch64)
+        run: |
+          mkdir -p out
+          cp kexec-mod/kexec_mod_arm64.ko out/
+          wget -O out/kexec https://github.com
+          chmod +x out/kexec
+
+      - name: Upload compiled module & kexec binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: kexec-a20-eureka-arm64
+          path: out/
