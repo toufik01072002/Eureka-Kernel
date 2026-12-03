@@ -114,23 +114,26 @@ jobs:
           grep -q '^#include <linux/uaccess.h>$' /tmp/kexec-mod/kernel/kexec_drv.c
 
           # Linux 4.4 predates the newer LSM hook used by kexec-mod.
+          # Remove the LSM call by line markers, preserving CAP_SYS_BOOT.
           python3 - <<'PY'
           from pathlib import Path
-          import re
           p = Path('/tmp/kexec-mod/kernel/kexec.c')
-          s = p.read_text()
-          pattern = (
-              r'(?m)^[ \t]*int result;\n'
-              r'[ \t]*\n'
-              r'[ \t]*/\* Permit LSMs and IMA to fail the kexec \*/\n'
-              r'[ \t]*result = security_kernel_load_data\(LOADING_KEXEC_IMAGE\);\n'
-              r'[ \t]*if \(result < 0\)\n'
-              r'[ \t]*return result;\n'
-          )
-          s, count = re.subn(pattern, '', s, count=1)
-          if count != 1:
-              raise SystemExit('Could not remove obsolete LSM hook from kexec_load_check()')
-          p.write_text(s)
+          lines = p.read_text().splitlines()
+          start = next((i for i, line in enumerate(lines)
+                        if '/* Permit LSMs and IMA to fail the kexec */' in line), None)
+          if start is None:
+              raise SystemExit('LSM marker not found in kexec_load_check()')
+          end = next((i for i in range(start, len(lines))
+                      if 'return result;' in lines[i]), None)
+          if end is None:
+              raise SystemExit('LSM return marker not found')
+          decl = next((i for i in range(start - 1, max(-1, start - 12), -1)
+                       if lines[i].strip() == 'int result;'), None)
+          if decl is None:
+              raise SystemExit('LSM result declaration not found')
+          del lines[start:end + 1]
+          del lines[decl]
+          p.write_text('\n'.join(lines) + '\n')
           PY
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
 
