@@ -30,7 +30,16 @@ jobs:
           # Ubuntu's standard security mirror does not publish the ARM64
           # package indexes used by this runner. Keep amd64 on the normal
           # Ubuntu sources and route ARM64 packages through ports.ubuntu.com.
-          sudo sed -i '/^Architectures:/c\Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+          # Runner images may use either deb822 (ubuntu.sources) or legacy sources.list.
+          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
+            sudo sed -i '/^Architectures:/c\\Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+          elif [ -f /etc/apt/sources.list ]; then
+            sudo sed -i -E '/^[[:space:]]*deb(-src)?[[:space:]]/ { /arch=/! s|^([[:space:]]*deb(-src)?)[[:space:]]+|\\1 [arch=amd64] |; }' /etc/apt/sources.list
+          else
+            echo "No supported Ubuntu APT source file found" >&2
+            find /etc/apt -maxdepth 3 -type f -print
+            exit 1
+          fi
           sudo tee /etc/apt/sources.list.d/arm64-ports.list >/dev/null <<'APT'
           deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
           deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
@@ -39,7 +48,7 @@ jobs:
           APT
           sudo apt-get update
           sudo apt-get install -y \
-            bc bison build-essential cpio flex git libelf-dev \
+            bc bison build-essential cpio flex git kmod libelf-dev \
             libncurses5-dev libssl-dev python3 wget xz-utils \
             clang lld llvm gcc-aarch64-linux-gnu \
             zlib1g-dev:arm64 liblzma-dev:arm64 libzstd-dev:arm64
