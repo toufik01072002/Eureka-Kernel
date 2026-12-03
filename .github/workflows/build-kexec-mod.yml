@@ -216,8 +216,8 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             CLANG_TRIPLE=aarch64-linux-gnu-
 
-          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+          test -s /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
+          modinfo /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
 
           make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
           test -s /tmp/kexec-mod/user/redir.so
@@ -250,7 +250,7 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p out
-          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
+          install -D /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
           install -D /tmp/kexec-mod/user/redir.so out/redir.so
           test -s out/kexec
           test -s out/kexec_mod_arm64.ko
