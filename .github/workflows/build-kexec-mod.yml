@@ -24,7 +24,19 @@ jobs:
 
       - name: Install build dependencies
         run: |
+          set -euxo pipefail
           sudo dpkg --add-architecture arm64
+
+          # Ubuntu's standard security mirror does not publish the ARM64
+          # package indexes used by this runner. Keep amd64 on the normal
+          # Ubuntu sources and route ARM64 packages through ports.ubuntu.com.
+          sudo sed -i '/^Architectures:/c\Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
+          sudo tee /etc/apt/sources.list.d/arm64-ports.list >/dev/null <<'APT'
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
+          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
+          APT
           sudo apt-get update
           sudo apt-get install -y \
             bc bison build-essential cpio flex git libelf-dev \
