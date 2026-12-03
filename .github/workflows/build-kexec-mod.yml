@@ -9,6 +9,9 @@ on:
       - '.github/workflows/build-kexec-mod.yml'
       - 'eureka_current.config'
 
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-22.04
@@ -19,37 +22,97 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install build dependencies & ARM64 toolchain
+      - name: Install build dependencies
         run: |
+          sudo dpkg --add-architecture arm64
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential cpio flex git libelf-dev \
-            libncurses5-dev libssl-dev python3 wget xz-utils gcc-aarch64-linux-gnu
+          sudo apt-get install -y \
+            bc bison build-essential cpio flex git libelf-dev \
+            libncurses5-dev libssl-dev python3 wget xz-utils \
+            clang lld llvm gcc-aarch64-linux-gnu \
+            zlib1g-dev:arm64 liblzma-dev:arm64 libzstd-dev:arm64
 
-      - name: Prepare Eureka Kernel & Module.symvers
+      - name: Prepare Eureka kernel and Module.symvers (Clang ThinLTO)
+        env:
+          ARCH: arm64
+          LLVM: "1"
+          CROSS_COMPILE: aarch64-linux-gnu-
+          CLANG_TRIPLE: aarch64-linux-gnu-
         run: |
+          set -euxo pipefail
           cp eureka_current.config .config
           sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"/' .config
           sed -i 's/^CONFIG_LOCALVERSION_AUTO=.*/# CONFIG_LOCALVERSION_AUTO is not set/' .config
 
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) modules_prepare
-          make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- -j$(nproc) modules
+          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules_prepare
+          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules
 
-      - name: Clone & Build kexec-mod (ARM64)
-        run: |
-          git clone --depth=1 https://github.com /tmp/kexec-mod
-          make -C /tmp/kexec-mod ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- KDIR=$PWD
-          modinfo /tmp/kexec-mod/kexec_mod_arm64.ko
+          test -s Module.symvers
+          grep -q '^CONFIG_MODVERSIONS=y' .config
+          grep -q '^CONFIG_LTO_CLANG=y' .config
 
-      - name: Package module & static kexec binary
+      - name: Clone and build kexec-mod for ARM64
+        env:
+          ARCH: arm64
+          LLVM: "1"
+          CROSS_COMPILE: aarch64-linux-gnu-
+          CLANG_TRIPLE: aarch64-linux-gnu-
         run: |
+          set -euxo pipefail
+          git clone --depth=1 https://github.com/fabianishere/kexec-mod.git /tmp/kexec-mod
+
+          make -C /tmp/kexec-mod/kernel \
+            KDIR="$GITHUB_WORKSPACE" \
+            ARCH=arm64 LLVM=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CLANG_TRIPLE=aarch64-linux-gnu-
+
+          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
+
+          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
+          test -s /tmp/kexec-mod/user/redir.so
+
+      - name: Build static ARM64 kexec-tools
+        run: |
+          set -euxo pipefail
+          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
+          tar -xf kexec-tools-2.0.32.tar.xz
+          cd kexec-tools-2.0.32
+
+          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
+          TARGET_CC=aarch64-linux-gnu-gcc \
+          TARGET_LD=aarch64-linux-gnu-ld \
+          BUILD_CC=gcc \
+          LDFLAGS="-static" \
+          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
+
+          make -j"$(nproc)"
+          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
+
+          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
+          test -n "$KEXEC_BIN"
+          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
+          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
+          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
+          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
+
+      - name: Package and validate ARM64 artifacts
+        run: |
+          set -euxo pipefail
           mkdir -p out
-          cp /tmp/kexec-mod/kexec_mod_arm64.ko out/
-          wget -O out/kexec https://github.com
-          chmod +x out/kexec
+          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
+          install -D /tmp/kexec-mod/user/redir.so out/redir.so
+          test -s out/kexec
+          test -s out/kexec_mod_arm64.ko
+          test -s out/redir.so
+          file out/*
+          sha256sum out/* | tee out/SHA256SUMS
 
-      - name: Upload compiled artifact
+      - name: Upload compiled artifacts
         uses: actions/upload-artifact@v4
         with:
           name: kexec-a20-eureka-R24U
           path: out/
+          if-no-files-found: error
