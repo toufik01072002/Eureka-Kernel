@@ -1,4 +1,5 @@
 name: Build kexec_mod_arm64 on Eureka R24U
+# Rebuild against the native SM-A205 A20 MODVERSIONS ABI.
 
 on:
   workflow_dispatch:
