@@ -120,13 +120,16 @@ jobs:
           p = Path('/tmp/kexec-mod/kernel/kexec.c')
           s = p.read_text()
           pattern = (
-              r'\n\tint result;\n\n\t/\* Permit LSMs and IMA to fail the kexec \*/\n'
-              r'\tresult = security_kernel_load_data\(LOADING_KEXEC_IMAGE\);\n'
-              r'\tif \(result < 0\)\n\t\treturn result;\n'
+              r'(?m)^[ \t]*int result;\n'
+              r'[ \t]*\n'
+              r'[ \t]*/\* Permit LSMs and IMA to fail the kexec \*/\n'
+              r'[ \t]*result = security_kernel_load_data\(LOADING_KEXEC_IMAGE\);\n'
+              r'[ \t]*if \(result < 0\)\n'
+              r'[ \t]*return result;\n'
           )
-          s, count = re.subn(pattern, '\n', s, count=1)
+          s, count = re.subn(pattern, '', s, count=1)
           if count != 1:
-              raise SystemExit('Could not apply Linux 4.4 LSM compatibility patch')
+              raise SystemExit('Could not remove obsolete LSM hook from kexec_load_check()')
           p.write_text(s)
           PY
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
