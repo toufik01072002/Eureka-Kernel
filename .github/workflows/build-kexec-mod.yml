@@ -8,6 +8,7 @@ on:
     paths:
       - '.github/workflows/build-kexec-mod.yml'
       - 'eureka_current.config'
+      - 'Makefile'
       - 'drivers/misc/tzdev/3.0/Makefile'
       - 'drivers/misc/tzdev/3.0/tz_deploy_tzar.c'
 
