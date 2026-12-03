@@ -67,7 +67,7 @@ jobs:
           git clone --depth=1 https://github.com/fabianishere/kexec-mod.git /tmp/kexec-mod
           python3 .github/scripts/patch-kexec-mod.py
 
-          make -C /tmp/kexec-mod ARCH=arm64 \
+          make -C /tmp/kexec-mod/kernel ARCH=arm64 \
             LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
             CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
@@ -75,12 +75,13 @@ jobs:
 
           modinfo /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
 
+          make -C /tmp/kexec-mod/user
+
       - name: Package module & static kexec binary
         run: |
           mkdir -p artifacts
-          cp /tmp/kexec-mod/kexec_mod_arm64.ko artifacts/
-          wget -O artifacts/kexec https://github.com
-          chmod +x artifacts/kexec
+          cp /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko artifacts/
+          cp /tmp/kexec-mod/user/redir.so artifacts/
 
       - name: Upload compiled artifact
         uses: actions/upload-artifact@v4
