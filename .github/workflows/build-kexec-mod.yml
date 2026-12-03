@@ -111,61 +111,7 @@ jobs:
           # Linux 4.4 does not pull copy_from_user() into this translation
           # unit through the newer header chain; include its owning header.
           sed -i '/^#include <linux\/reboot.h>$/a #include <linux/uaccess.h>' /tmp/kexec-mod/kernel/kexec_drv.c
-          grep -q '^#include <linux/uaccess.h>
-            KDIR="$GITHUB_WORKSPACE" \
-            ARCH=arm64 LLVM=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CLANG_TRIPLE=aarch64-linux-gnu-
-
-          test -s /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-          modinfo /tmp/kexec-mod/kernel/kexec_mod_arm64.ko
-
-          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
-          test -s /tmp/kexec-mod/user/redir.so
-
-      - name: Build static ARM64 kexec-tools
-        run: |
-          set -euxo pipefail
-          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
-          tar -xf kexec-tools-2.0.32.tar.xz
-          cd kexec-tools-2.0.32
-
-          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          TARGET_CC=aarch64-linux-gnu-gcc \
-          TARGET_LD=aarch64-linux-gnu-ld \
-          BUILD_CC=gcc \
-          LDFLAGS="-static" \
-          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
-
-          make -j"$(nproc)"
-          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
-
-          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
-          test -n "$KEXEC_BIN"
-          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
-          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
-          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
-          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
-
-      - name: Package and validate ARM64 artifacts
-        run: |
-          set -euxo pipefail
-          mkdir -p out
-          install -D /tmp/kexec-mod/kernel/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
-          install -D /tmp/kexec-mod/user/redir.so out/redir.so
-          test -s out/kexec
-          test -s out/kexec_mod_arm64.ko
-          test -s out/redir.so
-          file out/*
-          sha256sum out/* | tee out/SHA256SUMS
-
-      - name: Upload compiled artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: kexec-a20-eureka-R24U
-          path: out/
-          if-no-files-found: error
- /tmp/kexec-mod/kernel/kexec_drv.c
+          grep -q '^#include <linux/uaccess.h>$' /tmp/kexec-mod/kernel/kexec_drv.c
 
           # Linux 4.4 predates the newer LSM hook used by kexec-mod.
           python3 - <<'PY'
