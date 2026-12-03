@@ -94,3 +94,5 @@ for needle in ("BUG_ON(num_online_cpus() > 1);",
 if "cpus_are_stuck_in_kernel" in s:
     raise SystemExit("cpus_are_stuck_in_kernel remains after patch")
 print("kexec-mod ARM64 Eureka 4.4 helper adaptations applied and validated")
+
+# Keep the kexec-mod workflow path trigger synchronized with native A20 MODVERSIONS builds.
