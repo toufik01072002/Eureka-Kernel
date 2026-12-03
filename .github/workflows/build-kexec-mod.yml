@@ -137,6 +137,27 @@ jobs:
           PY
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
 
+          # Linux 4.4 exposes totalram_pages as a variable; newer kernels
+          # expose it as a function. Use si_meminfo(), available in both.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('/tmp/kexec-mod/kernel/kexec_core.c')
+          s = p.read_text()
+          if '#include <linux/sysinfo.h>' not in s:
+              s = s.replace('#include <linux/mm.h>', '#include <linux/mm.h>\\n#include <linux/sysinfo.h>', 1)
+          old = '       unsigned long total_pages = 0;'
+          new = old + '\\n       struct sysinfo si;\\n\\n       si_meminfo(&si);'
+          if s.count(old) != 1:
+              raise SystemExit('Could not locate sanity_check_segment_list() declarations')
+          s = s.replace(old, new, 1)
+          if s.count('totalram_pages / 2') != 2:
+              raise SystemExit('Unexpected totalram_pages usage count')
+          s = s.replace('totalram_pages / 2', 'si.totalram / 2')
+          p.write_text(s)
+          PY
+          grep -q 'si_meminfo(&si)' /tmp/kexec-mod/kernel/kexec_core.c
+          ! grep -q 'totalram_pages / 2' /tmp/kexec-mod/kernel/kexec_core.c
+
           make -C /tmp/kexec-mod/kernel \
             KDIR="$GITHUB_WORKSPACE" \
             ARCH=arm64 LLVM=1 \
