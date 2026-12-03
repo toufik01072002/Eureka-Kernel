@@ -144,9 +144,9 @@ jobs:
           p = Path('/tmp/kexec-mod/kernel/kexec_core.c')
           s = p.read_text()
           if '#include <linux/sysinfo.h>' not in s:
-              s = s.replace('#include <linux/mm.h>', '#include <linux/mm.h>\\n#include <linux/sysinfo.h>', 1)
+              s = s.replace('#include <linux/mm.h>', '#include <linux/mm.h>\n#include <linux/sysinfo.h>', 1)
           old = '       unsigned long total_pages = 0;'
-          new = old + '\\n       struct sysinfo si;\\n\\n       si_meminfo(&si);'
+          new = old + '\n       struct sysinfo si;\n\n       si_meminfo(&si);'
           if s.count(old) != 1:
               raise SystemExit('Could not locate sanity_check_segment_list() declarations')
           s = s.replace(old, new, 1)
