@@ -111,7 +111,10 @@ jobs:
           # Linux 4.4 does not pull copy_from_user() into this translation
           # unit through the newer header chain; include its owning header.
           sed -i '/^#include <linux\/reboot.h>$/a #include <linux/uaccess.h>' /tmp/kexec-mod/kernel/kexec_drv.c
-          grep -q '^#include <linux/uaccess.h>            KDIR="$GITHUB_WORKSPACE" \
+          grep -q '^#include <linux/uaccess.h>$' /tmp/kexec-mod/kernel/kexec_drv.c
+
+          make -C /tmp/kexec-mod/kernel \
+            KDIR="$GITHUB_WORKSPACE" \
             ARCH=arm64 LLVM=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CLANG_TRIPLE=aarch64-linux-gnu-
