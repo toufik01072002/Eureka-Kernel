@@ -55,6 +55,29 @@ if s.count(old) != 1:
 s = s.replace(old, new, 1)
 p.write_text(s)
 
+# Eureka 4.4 assembler.h provides dcache_line_size but predates the
+# raw_dcache_line_size alias and pre_disable_mmu_workaround used upstream.
+# The existing dcache_line_size reads CTR_EL0 directly in this tree; the
+# Qualcomm-only workaround is a no-op for the Exynos 7885 target.
+p = root / "relocate_kernel.S"
+s = p.read_text()
+anchor = "#include <asm/sysreg.h>\n"
+compat = """#include <asm/sysreg.h>
+
+.macro raw_dcache_line_size, reg, tmp
+        dcache_line_size \\reg, \\tmp
+.endm
+
+.macro pre_disable_mmu_workaround
+.endm
+"""
+if s.count(anchor) != 1:
+    raise SystemExit("Could not locate relocate_kernel.S include anchor")
+if "raw_dcache_line_size" not in s or "pre_disable_mmu_workaround" not in s:
+    raise SystemExit("Expected missing ARM64 assembler macros not found")
+s = s.replace(anchor, compat, 1)
+p.write_text(s)
+
 # Validate every edit before the compiler runs.
 if "read_sysreg(CurrentEL) != CurrentEL_EL2" not in (root / "cpu-reset.h").read_text():
     raise SystemExit("HYP compatibility validation failed")
