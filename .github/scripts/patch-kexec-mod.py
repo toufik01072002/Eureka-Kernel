@@ -13,18 +13,35 @@ if s.count(old) != 1:
     raise SystemExit("Could not locate cpu-reset.h HYP check")
 p.write_text(s.replace(old, new, 1))
 
-# Eureka 4.4 lacks cpus_are_stuck_in_kernel(); keep the online CPU guard.
 p = root / "machine_kexec.c"
 s = p.read_text()
-prepare_pattern = r'if\s*\(cpus_are_stuck_in_kernel\(\)\)\s*\{\s*pr_err\("Can.t kexec: CPUs are stuck in the kernel\\n"\);\s*return -EBUSY;\s*\}'
-s, n = re.subn(prepare_pattern, "", s, count=1)
-if n != 1:
-    raise SystemExit("Could not locate machine_kexec_prepare stuck-CPU check")
 
-machine_pattern = r'bool stuck_cpus\s*=\s*cpus_are_stuck_in_kernel\(\);\s*BUG_ON\(stuck_cpus\s*\|\|\s*\(num_online_cpus\(\)\s*>\s*1\)\);'
-s, n = re.subn(machine_pattern, "BUG_ON(num_online_cpus() > 1);", s, count=1)
-if n != 1:
+# Replace the whole prepare function: its only incompatible operation is
+# cpus_are_stuck_in_kernel(), absent from this Linux 4.4 kernel.
+start_marker = "int machine_kexec_prepare(struct kimage *kimage)"
+end_marker = "EXPORT_SYMBOL_GPL(machine_kexec_prepare);"
+start = s.find(start_marker)
+end = s.find(end_marker, start)
+if start < 0 or end < 0:
+    raise SystemExit("Could not locate machine_kexec_prepare function boundaries")
+end += len(end_marker)
+prepare = """int machine_kexec_prepare(struct kimage *kimage)
+{
+       kexec_image_info(kimage);
+       return 0;
+}
+EXPORT_SYMBOL_GPL(machine_kexec_prepare);"""
+s = s[:start] + prepare + s[end:]
+
+# Keep the online-CPU safety check, but remove the unavailable stuck-CPU API.
+old_decl = "       bool stuck_cpus = cpus_are_stuck_in_kernel();"
+if s.count(old_decl) != 1:
+    raise SystemExit("Could not locate stuck-CPU declaration in machine_kexec")
+s = s.replace(old_decl, "", 1)
+old_guard = "       BUG_ON(stuck_cpus || (num_online_cpus() > 1));"
+if s.count(old_guard) != 1:
     raise SystemExit("Could not locate machine_kexec stuck-CPU guard")
+s = s.replace(old_guard, "       BUG_ON(num_online_cpus() > 1);", 1)
 
 old = "__flush_icache_range((uintptr_t)reboot_code_buffer,"
 if s.count(old) != 1:
@@ -38,14 +55,13 @@ if s.count(old) != 1:
 s = s.replace(old, new, 1)
 p.write_text(s)
 
-# Fail early unless every compatibility change is present.
-if new not in (root / "machine_kexec.c").read_text():
-    raise SystemExit("cpu_soft_restart compatibility validation failed")
+# Validate every edit before the compiler runs.
 if "read_sysreg(CurrentEL) != CurrentEL_EL2" not in (root / "cpu-reset.h").read_text():
     raise SystemExit("HYP compatibility validation failed")
 s = (root / "machine_kexec.c").read_text()
 for needle in ("BUG_ON(num_online_cpus() > 1);",
-               "flush_icache_range((uintptr_t)reboot_code_buffer"):
+               "flush_icache_range((uintptr_t)reboot_code_buffer",
+               "cpu_soft_restart(1, reboot_code_buffer_phys"):
     if needle not in s:
         raise SystemExit(f"ARM64 compatibility validation failed: {needle}")
 if "cpus_are_stuck_in_kernel" in s:
