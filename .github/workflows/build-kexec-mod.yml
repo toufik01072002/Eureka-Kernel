@@ -74,6 +74,9 @@ jobs:
           CLANG_TRIPLE: aarch64-linux-gnu-
         run: |
           set -euxo pipefail
+          # tz_deploy_tzar.c uses an absolute /drivers/... path in its .incbin directive.
+          sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
+          test -s /drivers/misc/tzdev/3.0/startup.tzar
           cp eureka_current.config .config
           sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"/' .config
           sed -i 's/^CONFIG_LOCALVERSION_AUTO=.*/# CONFIG_LOCALVERSION_AUTO is not set/' .config
