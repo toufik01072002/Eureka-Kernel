@@ -137,6 +137,26 @@ jobs:
           PY
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
 
+          # Linux 4.4 has irqflags.h but predates daifflags.h.
+          # Provide the DAIF mask helper required by kexec-mod using the ARM64 instruction.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('/tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c')
+          s = p.read_text()
+          old = '#include <asm/daifflags.h>'
+          new = '''#include <asm/irqflags.h>
+
+          static inline void local_daif_mask(void)
+          {
+                  asm volatile("msr daifset, #0xf" : : : "memory");
+          }'''
+          if s.count(old) != 1:
+              raise SystemExit('Could not locate daifflags include in machine_kexec.c')
+          p.write_text(s.replace(old, new, 1))
+          PY
+          grep -q '#include <asm/irqflags.h>' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
+          grep -q 'msr daifset, #0xf' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
+
           # Eureka 4.4 predates the ARM64 HYP soft-restart ABI.
           # kexec-mod uses the legacy ARM64 HYP call number from Linux 4.9:
           # HVC_SOFT_RESTART=2 and ARM_EXCEPTION_HYP_GONE=3.
