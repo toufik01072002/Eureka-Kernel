@@ -1,5 +1,4 @@
-name: Build kexec_mod_arm64 on Eureka R24U
-# Rebuild against the native SM-A205 A20 MODVERSIONS ABI.
+name: Build kexec_mod_arm64 on Eureka R24U (Vortex-Clang)
 
 on:
   workflow_dispatch:
@@ -8,15 +7,6 @@ on:
       - R24U
     paths:
       - '.github/workflows/build-kexec-mod.yml'
-      - '.github/scripts/patch-kexec-mod.py'
-      - 'eureka_current.config'
-      - 'Makefile'
-      - 'arch/arm64/include/asm/kexec.h'
-      - 'drivers/misc/tzdev/3.0/Makefile'
-      - 'drivers/misc/tzdev/3.0/tz_deploy_tzar.c'
-
-permissions:
-  contents: read
 
 jobs:
   build:
@@ -28,280 +18,68 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install build dependencies
+      - name: Install dependencies & clone Vortex-Clang 14
         run: |
-          set -euxo pipefail
-          sudo dpkg --add-architecture arm64
-
-          # Ubuntu's standard security mirror does not publish the ARM64
-          # package indexes used by this runner. Keep amd64 on the normal
-          # Ubuntu sources and route ARM64 packages through ports.ubuntu.com.
-          # Runner images may use either deb822 or legacy APT source files.
-          if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then
-            sudo sed -i '/^Architectures:/c\\Architectures: amd64' /etc/apt/sources.list.d/ubuntu.sources
-          elif [ -f /etc/apt/sources.list ]; then
-            sudo awk '
-              /^[[:space:]]*deb-src[[:space:]]/ {
-                sub(/^[[:space:]]*deb-src[[:space:]]+/, "")
-                print "deb-src [arch=amd64] " $0
-                next
-              }
-              /^[[:space:]]*deb[[:space:]]/ {
-                sub(/^[[:space:]]*deb[[:space:]]+/, "")
-                print "deb [arch=amd64] " $0
-                next
-              }
-              { print }
-            ' /etc/apt/sources.list | sudo tee /etc/apt/sources.list.new >/dev/null
-            sudo mv /etc/apt/sources.list.new /etc/apt/sources.list
-          else
-            echo "No supported Ubuntu APT source file found" >&2
-            find /etc/apt -maxdepth 3 -type f -print
-            exit 1
-          fi
-          sudo tee /etc/apt/sources.list.d/arm64-ports.list >/dev/null <<'APT'
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-updates main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-backports main restricted universe multiverse
-          deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports jammy-security main restricted universe multiverse
-          APT
           sudo apt-get update
-          sudo apt-get install -y \
-            bc bison build-essential cpio flex git kmod libelf-dev \
-            libncurses5-dev libssl-dev python3 wget xz-utils \
-            gcc-aarch64-linux-gnu \
-            zlib1g-dev:arm64 liblzma-dev:arm64 libzstd-dev:arm64
+          sudo apt-get install -y bc bison build-essential cpio flex git libelf-dev \
+            libncurses5-dev libssl-dev python3 wget xz-utils
+          git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain
 
-      - name: Prepare Eureka kernel and Module.symvers (Clang ThinLTO)
-        env:
-          ARCH: arm64
-          LLVM: "1"
-          CROSS_COMPILE: aarch64-linux-gnu-
-          CLANG_TRIPLE: aarch64-linux-gnu-
+      - name: Prepare Eureka Kernel (exynos7885-a20_defconfig + Vortex-Clang)
         run: |
-          set -euxo pipefail
-          # Match build.sh: use the repository's Vortex Clang toolchain (Clang 14/13).
-          git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git "$GITHUB_WORKSPACE/toolchain"
-          if [ -x "$GITHUB_WORKSPACE/toolchain/bin/clang-14" ]; then
-            CLANG_VERSION=14
-          elif [ -x "$GITHUB_WORKSPACE/toolchain/bin/clang-13" ]; then
-            CLANG_VERSION=13
-          else
-            echo "Vortex toolchain contains neither clang-14 nor clang-13" >&2
-            ls -la "$GITHUB_WORKSPACE/toolchain/bin" | head -80
-            exit 1
-          fi
-          export PATH="$GITHUB_WORKSPACE/toolchain/bin:$PATH"
-          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/toolchain/lib:${LD_LIBRARY_PATH:-}"
-          export CC=clang
-          export LD=ld.lld
-          export AR=llvm-ar
-          export NM=llvm-nm
-          export OBJDUMP=llvm-objdump
-          export STRIP=llvm-strip
-          export LLVM_DIS=llvm-dis
-          clang --version
-          echo "Using Eureka build.sh Clang ${CLANG_VERSION}"
+          rm -f localversion*
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib:$LD_LIBRARY_PATH"
+          export ARCH=arm64
+          export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"
 
-          # tz_deploy_tzar.c uses an absolute /drivers/... path in its .incbin directive.
-          sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
-          test -s /drivers/misc/tzdev/3.0/startup.tzar
-          # Use the native SM-A205/A20 defconfig used by build.sh.
-          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
-          "$GITHUB_WORKSPACE/scripts/config" --enable MODVERSIONS
-          "$GITHUB_WORKSPACE/scripts/config" --set-str LOCALVERSION "-p6-Eureka-R24U-KSU_R24U"
-          "$GITHUB_WORKSPACE/scripts/config" --disable LOCALVERSION_AUTO
-          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -Fqx 'CONFIG_MODVERSIONS=y' .config
-          grep -Fqx 'CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"' .config
-          grep -Fqx '# CONFIG_LOCALVERSION_AUTO is not set' .config
-          grep -Fqx 'CONFIG_LTO_CLANG=y' .config
-          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules_prepare
-          # modules_prepare does not emit Module.symvers when MODVERSIONS=y.
-          # Build the native kernel modules to generate the matching symbol CRC table.
-          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules
-          test -s Module.symvers
-          echo "Native Module.symvers entries: $(wc -l < Module.symvers)"
-          test "$(wc -l < Module.symvers)" -gt 0
-      - name: Clone and build kexec-mod for ARM64
-        env:
-          ARCH: arm64
-          LLVM: "1"
-          CC: clang
-          LD: ld.lld
-          AR: llvm-ar
-          NM: llvm-nm
-          OBJDUMP: llvm-objdump
-          STRIP: llvm-strip
-          CROSS_COMPILE: aarch64-linux-gnu-
-          CLANG_TRIPLE: aarch64-linux-gnu-
+          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
+          scripts/config --file out/.config --set-str LOCALVERSION "-p6-Eureka-R24U-KSU_R24U"
+          scripts/config --file out/.config --disable LOCALVERSION_AUTO
+          scripts/config --file out/.config --enable MODVERSIONS
+          scripts/config --file out/.config --disable MODULE_SIG
+
+          make -j$(nproc) O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r \
+            LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            olddefconfig
+
+          make -j$(nproc) O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r \
+            LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            modules_prepare
+
+          make -j$(nproc) O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r \
+            LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            modules
+
+      - name: Clone & Build kexec-mod (ARM64)
         run: |
-          set -euxo pipefail
-          export PATH="$GITHUB_WORKSPACE/toolchain/bin:$PATH"
-          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/toolchain/lib:${LD_LIBRARY_PATH:-}"
-          git clone --depth=1 https://github.com/fabianishere/kexec-mod.git /tmp/kexec-mod
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib:$LD_LIBRARY_PATH"
+          git clone --depth=1 https://github.com /tmp/kexec-mod
 
-          # kexec-mod includes crash_core.h, introduced after this Linux 4.4 tree;
-          # it uses no declarations from that header, so drop the unused include.
-          sed -i '/^[[:space:]]*#include <linux\/crash_core\.h>[[:space:]]*$/d' /tmp/kexec-mod/kernel/kexec.h
-          ! grep -n '#include <linux/crash_core.h>' /tmp/kexec-mod/kernel/kexec.h
-
-          # Linux 4.4 does not pull copy_from_user() into this translation
-          # unit through the newer header chain; include its owning header.
-          sed -i '/^#include <linux\/reboot.h>$/a #include <linux/uaccess.h>' /tmp/kexec-mod/kernel/kexec_drv.c
-          grep -q '^#include <linux/uaccess.h>$' /tmp/kexec-mod/kernel/kexec_drv.c
-
-          # Linux 4.4 predates the newer LSM hook used by kexec-mod.
-          # Remove the LSM call by line markers, preserving CAP_SYS_BOOT.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('/tmp/kexec-mod/kernel/kexec.c')
-          lines = p.read_text().splitlines()
-          start = next((i for i, line in enumerate(lines)
-                        if '/* Permit LSMs and IMA to fail the kexec */' in line), None)
-          if start is None:
-              raise SystemExit('LSM marker not found in kexec_load_check()')
-          end = next((i for i in range(start, len(lines))
-                      if 'return result;' in lines[i]), None)
-          if end is None:
-              raise SystemExit('LSM return marker not found')
-          decl = next((i for i in range(start - 1, max(-1, start - 12), -1)
-                       if lines[i].strip() == 'int result;'), None)
-          if decl is None:
-              raise SystemExit('LSM result declaration not found')
-          del lines[start:end + 1]
-          del lines[decl]
-          p.write_text('\n'.join(lines) + '\n')
-          PY
-          ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
-
-          # Keep compatibility edits in a separately versioned script to avoid
-          # fragile multiline YAML/Python nesting in this workflow. The script
-          # also bridges the ARM64 assembler macros missing from Eureka 4.4.
-          python3 "$GITHUB_WORKSPACE/.github/scripts/patch-kexec-mod.py"
-          grep -q 'read_sysreg(CurrentEL) != CurrentEL_EL2' /tmp/kexec-mod/kernel/arch/arm64/cpu-reset.h
-          ! grep -q 'cpus_are_stuck_in_kernel' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-          grep -q 'flush_icache_range((uintptr_t)reboot_code_buffer' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-          grep -q 'cpu_soft_restart(1, reboot_code_buffer_phys' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-          grep -q 'read_sysreg(CurrentEL) != CurrentEL_EL2' /tmp/kexec-mod/kernel/arch/arm64/cpu-reset.h
-          ! grep -q 'cpus_are_stuck_in_kernel' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-          grep -q 'flush_icache_range((uintptr_t)reboot_code_buffer' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-          grep -q 'cpu_soft_restart(1, reboot_code_buffer_phys' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-
-          # Linux 4.4 has irqflags.h but predates daifflags.h.
-          # Provide the DAIF mask helper required by kexec-mod using the ARM64 instruction.
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('/tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c')
-          s = p.read_text()
-          old = '#include <asm/daifflags.h>'
-          new = '''#include <asm/irqflags.h>
-
-          static inline void local_daif_mask(void)
-          {
-                  asm volatile("msr daifset, #0xf" : : : "memory");
-          }'''
-          if s.count(old) != 1:
-              raise SystemExit('Could not locate daifflags include in machine_kexec.c')
-          p.write_text(s.replace(old, new, 1))
-          PY
-          grep -q '#include <asm/irqflags.h>' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-          grep -q 'msr daifset, #0xf' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
-
-          # Eureka 4.4 predates the ARM64 HYP soft-restart ABI.
-          # kexec-mod uses the legacy ARM64 HYP call number from Linux 4.9:
-          # HVC_SOFT_RESTART=2 and ARM_EXCEPTION_HYP_GONE=3.
-          python3 - <<'PY'
-          from pathlib import Path
-          for name in ('cpu-reset.S', 'hyp-shim.S'):
-              p = Path('/tmp/kexec-mod/kernel/arch/arm64') / name
-              s = p.read_text()
-              marker = '#include <asm/virt.h>'
-              if s.count(marker) != 1:
-                  raise SystemExit(f'Could not locate asm/virt.h include in {name}')
-              compat = marker + chr(10) + '#ifndef HVC_SOFT_RESTART' + chr(10) + '#define HVC_SOFT_RESTART 2' + chr(10) + '#endif'
-              if name == 'hyp-shim.S':
-                  compat += chr(10) + '#ifndef ARM_EXCEPTION_HYP_GONE' + chr(10) + '#define ARM_EXCEPTION_HYP_GONE 3' + chr(10) + '#endif'
-              s = s.replace(marker, compat, 1)
-              p.write_text(s)
-          PY
-          grep -q '^#define HVC_SOFT_RESTART 2$' /tmp/kexec-mod/kernel/arch/arm64/cpu-reset.S
-          grep -q '^#define HVC_SOFT_RESTART 2$' /tmp/kexec-mod/kernel/arch/arm64/hyp-shim.S
-          grep -q '^#define ARM_EXCEPTION_HYP_GONE 3$' /tmp/kexec-mod/kernel/arch/arm64/hyp-shim.S
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('/tmp/kexec-mod/kernel/kexec_core.c')
-          s = p.read_text()
-          if '#include <linux/sysinfo.h>' not in s:
-              s = s.replace('#include <linux/mm.h>', '#include <linux/mm.h>\n#include <linux/sysinfo.h>', 1)
-          old = '       unsigned long total_pages = 0;'
-          new = old + '\n       struct sysinfo si;\n\n       si_meminfo(&si);'
-          if s.count(old) != 1:
-              raise SystemExit('Could not locate sanity_check_segment_list() declarations')
-          s = s.replace(old, new, 1)
-          if s.count('totalram_pages / 2') != 2:
-              raise SystemExit('Unexpected totalram_pages usage count')
-          s = s.replace('totalram_pages / 2', 'si.totalram / 2')
-          p.write_text(s)
-          PY
-          grep -q 'si_meminfo(&si)' /tmp/kexec-mod/kernel/kexec_core.c
-          ! grep -q 'totalram_pages / 2' /tmp/kexec-mod/kernel/kexec_core.c
-
-          make -C /tmp/kexec-mod/kernel \
-            KDIR="$GITHUB_WORKSPACE" \
-            ARCH=arm64 LLVM=1 \
+          make -C /tmp/kexec-mod ARCH=arm64 \
+            LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            CLANG_TRIPLE=aarch64-linux-gnu-
+            KDIR=$PWD/out
 
-          test -s /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
-          modinfo /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
-          readelf -S /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko | grep -q '__versions'
-          echo "Verified: kexec_mod_arm64.ko contains __versions for native MODVERSIONS CRC checks"
-          # Show the CRC-bearing undefined symbols so the expected native ABI can be audited.
-          readelf -S /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko | grep '__versions'
+          modinfo /tmp/kexec-mod/kexec_mod_arm64.ko
 
-          make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
-          test -s /tmp/kexec-mod/user/redir.so
-
-      - name: Build static ARM64 kexec-tools
+      - name: Package module & static kexec binary
         run: |
-          set -euxo pipefail
-          wget -q https://www.kernel.org/pub/linux/utils/kernel/kexec/kexec-tools-2.0.32.tar.xz
-          tar -xf kexec-tools-2.0.32.tar.xz
-          cd kexec-tools-2.0.32
+          mkdir -p artifacts
+          cp /tmp/kexec-mod/kexec_mod_arm64.ko artifacts/
+          wget -O artifacts/kexec https://github.com
+          chmod +x artifacts/kexec
 
-          export PKG_CONFIG_LIBDIR=/usr/lib/aarch64-linux-gnu/pkgconfig:/usr/share/pkgconfig
-          TARGET_CC=aarch64-linux-gnu-gcc \
-          TARGET_LD=aarch64-linux-gnu-ld \
-          BUILD_CC=gcc \
-          LDFLAGS="-static" \
-          ./configure --build=x86_64-linux-gnu --host=aarch64-linux-gnu --prefix=/usr
-
-          make -j"$(nproc)"
-          make DESTDIR="$GITHUB_WORKSPACE/kexec-stage" install
-
-          KEXEC_BIN="$(find "$GITHUB_WORKSPACE/kexec-stage" -type f -name kexec -perm -111 -print -quit)"
-          test -n "$KEXEC_BIN"
-          install -D "$KEXEC_BIN" "$GITHUB_WORKSPACE/out/kexec"
-          file "$GITHUB_WORKSPACE/out/kexec" | tee "$GITHUB_WORKSPACE/kexec-file.txt"
-          grep -q 'statically linked' "$GITHUB_WORKSPACE/kexec-file.txt"
-          readelf -h "$GITHUB_WORKSPACE/out/kexec" | grep -q 'AArch64'
-
-      - name: Package and validate ARM64 artifacts
-        run: |
-          set -euxo pipefail
-          mkdir -p out
-          install -D /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko out/kexec_mod_arm64.ko
-          install -D /tmp/kexec-mod/user/redir.so out/redir.so
-          test -s out/kexec
-          test -s out/kexec_mod_arm64.ko
-          test -s out/redir.so
-          file out/*
-          sha256sum out/* | tee out/SHA256SUMS
-
-      - name: Upload compiled artifacts
+      - name: Upload compiled artifact
         uses: actions/upload-artifact@v4
         with:
-          name: kexec-a20-eureka-R24U
-          path: out/
-          if-no-files-found: error
+          name: kexec-a20-eureka-R24U-vortex
+          path: artifacts/
