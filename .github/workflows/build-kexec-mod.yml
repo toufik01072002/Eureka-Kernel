@@ -137,6 +137,51 @@ jobs:
           PY
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
 
+          # Adapt kexec-mod's ARM64 reset and SMP helpers to Eureka Linux 4.4.
+          python3 - <<'PY'
+          from pathlib import Path
+          root = Path('/tmp/kexec-mod/kernel/arch/arm64')
+
+          # Linux 4.4 records EL2 availability but has no is_kernel_in_hyp_mode().
+          p = root / 'cpu-reset.h'
+          s = p.read_text()
+          if 'is_kernel_in_hyp_mode()' not in s:
+              raise SystemExit('cpu-reset.h no longer contains the expected HYP check')
+          s = s.replace('el2_switch = el2_switch && !is_kernel_in_hyp_mode() &&',
+                        'el2_switch = el2_switch && (read_sysreg(CurrentEL) != CurrentEL_EL2) &&', 1)
+          p.write_text(s)
+
+          # Linux 4.4 lacks cpus_are_stuck_in_kernel(); retain its online-CPU guard.
+          p = root / 'machine_kexec.c'
+          s = p.read_text()
+          old = '''       if (cpus_are_stuck_in_kernel()) {
+               pr_err("Can't kexec: CPUs are stuck in the kernel.\\n");
+               return -EBUSY;
+       }
+
+'''
+          if s.count(old) != 1:
+              raise SystemExit('Could not locate machine_kexec_prepare stuck-CPU check')
+          s = s.replace(old, '', 1)
+          old = '       bool stuck_cpus = cpus_are_stuck_in_kernel();\n\n       BUG_ON(stuck_cpus || (num_online_cpus() > 1));'
+          new = '       BUG_ON(num_online_cpus() > 1);'
+          if s.count(old) != 1:
+              raise SystemExit('Could not locate machine_kexec stuck-CPU guard')
+          s = s.replace(old, new, 1)
+          s = s.replace('__flush_icache_range((uintptr_t)reboot_code_buffer,',
+                        'flush_icache_range((uintptr_t)reboot_code_buffer,', 1)
+          old = 'cpu_soft_restart(reboot_code_buffer_phys, kimage->head, kimage->start, 0);'
+          new = 'cpu_soft_restart(1, reboot_code_buffer_phys, kimage->head, kimage->start, 0);'
+          if s.count(old) != 1:
+              raise SystemExit('Could not locate cpu_soft_restart call')
+          s = s.replace(old, new, 1)
+          p.write_text(s)
+          PY
+          grep -q 'read_sysreg(CurrentEL) != CurrentEL_EL2' /tmp/kexec-mod/kernel/arch/arm64/cpu-reset.h
+          ! grep -q 'cpus_are_stuck_in_kernel' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
+          grep -q 'flush_icache_range((uintptr_t)reboot_code_buffer' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
+          grep -q 'cpu_soft_restart(1, reboot_code_buffer_phys' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
+
           # Linux 4.4 has irqflags.h but predates daifflags.h.
           # Provide the DAIF mask helper required by kexec-mod using the ARM64 instruction.
           python3 - <<'PY'
