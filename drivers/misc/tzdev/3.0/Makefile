@@ -1,7 +1,7 @@
 subdir-ccflags-y += -I$(srctree)/drivers/misc/tzdev/3.0/include
 subdir-ccflags-y += -I$(srctree)/drivers/misc/tzdev/3.0
-# Use srctree: KBUILD_SRC is empty for an in-tree kernel build.
-CFLAGS_tz_deploy_tzar.o += -D"_STR(s)=\\#s" -D"KBUILD_SRC=_STR($(srctree))"
+# Pass srctree as a literal C string; avoid shell parsing of the _STR() macro.
+CFLAGS_tz_deploy_tzar.o += -DKBUILD_SRC=\\\"$(srctree)\\\"
 
 obj-$(CONFIG_TZDEV)			+= lib/
 obj-$(CONFIG_TZDEV)			+= teec/
