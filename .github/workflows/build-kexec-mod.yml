@@ -146,11 +146,11 @@ jobs:
           marker = '#include <asm/virt.h>'
           if s.count(marker) != 1:
               raise SystemExit('Could not locate asm/virt.h include in cpu-reset.S')
-          compat = marker + '\\n#ifndef HVC_SOFT_RESTART\\n#define HVC_SOFT_RESTART 1\\n#endif'
+          compat = marker + chr(10) + '#ifndef HVC_SOFT_RESTART' + chr(10) + '#define HVC_SOFT_RESTART 1' + chr(10) + '#endif'
           s = s.replace(marker, compat, 1)
           p.write_text(s)
           PY
-          grep -q '^#define HVC_SOFT_RESTART 1          # expose it as a function. Use si_meminfo(), available in both.
+          grep -q '^#define HVC_SOFT_RESTART 1$' /tmp/kexec-mod/kernel/arch/arm64/cpu-reset.S
           python3 - <<'PY'
           from pathlib import Path
           p = Path('/tmp/kexec-mod/kernel/kexec_core.c')
