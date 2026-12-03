@@ -139,7 +139,8 @@ jobs:
           ! grep -q 'security_kernel_load_data\|LOADING_KEXEC_IMAGE' /tmp/kexec-mod/kernel/kexec.c
 
           # Keep compatibility edits in a separately versioned script to avoid
-          # fragile multiline YAML/Python nesting in this workflow.
+          # fragile multiline YAML/Python nesting in this workflow. The script
+          # also bridges the ARM64 assembler macros missing from Eureka 4.4.
           python3 "$GITHUB_WORKSPACE/.github/scripts/patch-kexec-mod.py"
           grep -q 'read_sysreg(CurrentEL) != CurrentEL_EL2' /tmp/kexec-mod/kernel/arch/arm64/cpu-reset.h
           ! grep -q 'cpus_are_stuck_in_kernel' /tmp/kexec-mod/kernel/arch/arm64/machine_kexec.c
