@@ -68,7 +68,7 @@ jobs:
           sudo apt-get install -y \
             bc bison build-essential cpio flex git kmod libelf-dev \
             libncurses5-dev libssl-dev python3 wget xz-utils \
-            clang lld llvm gcc-aarch64-linux-gnu \
+            gcc-aarch64-linux-gnu \
             zlib1g-dev:arm64 liblzma-dev:arm64 libzstd-dev:arm64
 
       - name: Prepare Eureka kernel and Module.symvers (Clang ThinLTO)
@@ -79,6 +79,29 @@ jobs:
           CLANG_TRIPLE: aarch64-linux-gnu-
         run: |
           set -euxo pipefail
+          # Match build.sh: use the repository's Vortex Clang toolchain (Clang 14/13).
+          git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git "$GITHUB_WORKSPACE/toolchain"
+          if [ -x "$GITHUB_WORKSPACE/toolchain/bin/clang-14" ]; then
+            CLANG_VERSION=14
+          elif [ -x "$GITHUB_WORKSPACE/toolchain/bin/clang-13" ]; then
+            CLANG_VERSION=13
+          else
+            echo "Vortex toolchain contains neither clang-14 nor clang-13" >&2
+            ls -la "$GITHUB_WORKSPACE/toolchain/bin" | head -80
+            exit 1
+          fi
+          export PATH="$GITHUB_WORKSPACE/toolchain/bin:$PATH"
+          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/toolchain/lib:${LD_LIBRARY_PATH:-}"
+          export CC=clang
+          export LD=ld.lld
+          export AR=llvm-ar
+          export NM=llvm-nm
+          export OBJDUMP=llvm-objdump
+          export STRIP=llvm-strip
+          export LLVM_DIS=llvm-dis
+          clang --version
+          echo "Using Eureka build.sh Clang ${CLANG_VERSION}"
+
           # tz_deploy_tzar.c uses an absolute /drivers/... path in its .incbin directive.
           sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
           test -s /drivers/misc/tzdev/3.0/startup.tzar
@@ -86,22 +109,29 @@ jobs:
           sed -i 's/^CONFIG_LOCALVERSION=.*/CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"/' .config
           sed -i 's/^CONFIG_LOCALVERSION_AUTO=.*/# CONFIG_LOCALVERSION_AUTO is not set/' .config
 
-          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules_prepare
-          make ARCH=arm64 LLVM=1 CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules
-
-          test -s Module.symvers
-          grep -q '^CONFIG_MODVERSIONS=y' .config
+          # Disable symbol versioning: the external module must not carry __versions.
+          "$GITHUB_WORKSPACE/scripts/config" --disable MODVERSIONS
+          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
+          grep -q '^# CONFIG_MODVERSIONS is not set' .config
           grep -q '^CONFIG_LTO_CLANG=y' .config
+          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules_prepare
 
       - name: Clone and build kexec-mod for ARM64
         env:
           ARCH: arm64
           LLVM: "1"
+          CC: clang
+          LD: ld.lld
+          AR: llvm-ar
+          NM: llvm-nm
+          OBJDUMP: llvm-objdump
+          STRIP: llvm-strip
           CROSS_COMPILE: aarch64-linux-gnu-
           CLANG_TRIPLE: aarch64-linux-gnu-
         run: |
           set -euxo pipefail
+          export PATH="$GITHUB_WORKSPACE/toolchain/bin:$PATH"
+          export LD_LIBRARY_PATH="$GITHUB_WORKSPACE/toolchain/lib:${LD_LIBRARY_PATH:-}"
           git clone --depth=1 https://github.com/fabianishere/kexec-mod.git /tmp/kexec-mod
 
           # kexec-mod includes crash_core.h, introduced after this Linux 4.4 tree;
@@ -218,6 +248,11 @@ jobs:
 
           test -s /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
           modinfo /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
+          if readelf -S /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko | grep -q '__versions'; then
+            echo "Unexpected __versions section: CONFIG_MODVERSIONS is not disabled" >&2
+            exit 1
+          fi
+          echo "Verified: kexec_mod_arm64.ko has no __versions section"
 
           make -C /tmp/kexec-mod/user CC=aarch64-linux-gnu-gcc
           test -s /tmp/kexec-mod/user/redir.so
