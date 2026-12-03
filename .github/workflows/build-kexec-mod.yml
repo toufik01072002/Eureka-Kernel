@@ -111,9 +111,17 @@ jobs:
           "$GITHUB_WORKSPACE/scripts/config" --set-str LOCALVERSION "-p6-Eureka-R24U-KSU_R24U"
           "$GITHUB_WORKSPACE/scripts/config" --disable LOCALVERSION_AUTO
           make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- olddefconfig
-          grep -q '^CONFIG_MODVERSIONS=y' .config
-          grep -q '^CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"
-
+          grep -Fqx 'CONFIG_MODVERSIONS=y' .config
+          grep -Fqx 'CONFIG_LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"' .config
+          grep -Fqx '# CONFIG_LOCALVERSION_AUTO is not set' .config
+          grep -Fqx 'CONFIG_LTO_CLANG=y' .config
+          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules_prepare
+          # modules_prepare does not emit Module.symvers when MODVERSIONS=y.
+          # Build the native kernel modules to generate the matching symbol CRC table.
+          make ARCH=arm64 LLVM=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJDUMP=llvm-objdump STRIP=llvm-strip CROSS_COMPILE=aarch64-linux-gnu- CLANG_TRIPLE=aarch64-linux-gnu- -j"$(nproc)" modules
+          test -s Module.symvers
+          echo "Native Module.symvers entries: $(wc -l < Module.symvers)"
+          test "$(wc -l < Module.symvers)" -gt 0
       - name: Clone and build kexec-mod for ARM64
         env:
           ARCH: arm64
