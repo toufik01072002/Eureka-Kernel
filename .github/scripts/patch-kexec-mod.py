@@ -120,6 +120,27 @@ if s.count(old) != 1:
 s = s.replace(old, new, 1)
 p.write_text(s)
 
+# This target always invokes cpu_soft_restart() with el2_switch=0. The
+# upstream assembly still contains an HVC instruction referencing
+# HVC_SOFT_RESTART, which Eureka 4.4 does not define; the assembler must
+# not see that instruction at all. Keep the EL1 entry/argument handoff.
+p = root / "cpu-reset.S"
+s = p.read_text()
+hvc_block = """\tcbz\tx0, 1f\t\t\t\t// el2_switch?
+\tmov\tx0, #HVC_SOFT_RESTART
+\thvc\t#0\t\t\t\t// no return
+
+1:\tmov\tx0, x2\t\t\t\t// arg0
+"""
+el1_block = """1:\tmov\tx0, x2\t\t\t\t// arg0
+"""
+if s.count(hvc_block) != 1:
+    raise SystemExit("Could not locate the HVC branch in cpu-reset.S")
+s = s.replace(hvc_block, el1_block, 1)
+p.write_text(s)
+if "HVC_SOFT_RESTART" in s or "\\thvc" in s:
+    raise SystemExit("HVC instruction remains in EL1-only cpu-reset.S")
+
 # Eureka 4.4 assembler.h provides dcache_line_size but predates the
 # raw_dcache_line_size alias and pre_disable_mmu_workaround used upstream.
 # The existing dcache_line_size reads CTR_EL0 directly in this tree; the
