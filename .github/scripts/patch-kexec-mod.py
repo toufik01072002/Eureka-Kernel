@@ -85,13 +85,8 @@ s = p.read_text()
 # semantics of local_daif_mask() with the architectural instruction.
 daif_include = re.compile(r"^\s*#include\s+[<\"]asm/daifflags\.h[>\"]\s*$", re.M)
 s, include_count = daif_include.subn("", s)
-if include_count > 1:
-    raise SystemExit("Found duplicate daifflags.h includes in machine_kexec.c")
-if include_count == 0 and "asm/daifflags.h" in s:
-    raise SystemExit("Could not safely remove daifflags.h include")
-s, include_count = daif_include.subn("", s)
 if include_count != 1:
-    raise SystemExit("Could not locate exactly one daifflags.h include in machine_kexec.c")
+    raise SystemExit(f"Expected exactly one daifflags.h include, found {include_count}")
 daif_call = re.compile(r"^\s*local_daif_mask\(\);\s*$", re.M)
 daif_compat = '       asm volatile("msr daifset, #0xf" ::: "memory");'
 s, call_count = daif_call.subn(daif_compat, s)
