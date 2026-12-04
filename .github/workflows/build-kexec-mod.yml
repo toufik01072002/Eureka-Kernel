@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies & clone Vortex-Clang 14
         run: |
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential cpio flex git libelf-dev \
+          sudo apt-get install -y bc bison build-essential cpio flex git kmod libelf-dev \
             libncurses5-dev libssl-dev python3 wget xz-utils
           git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain
 
@@ -32,13 +32,13 @@ jobs:
           export PATH="$PWD/toolchain/bin:$PATH"
           export LD_LIBRARY_PATH="$PWD/toolchain/lib:$LD_LIBRARY_PATH"
           export ARCH=arm64
-          export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U"
+          # Makefile EXTRAVERSION=-p6 and localversion=-Eureka already provide the prefix.\n          # Keep only the remaining release suffix here; an explicitly empty LOCALVERSION\n          # prevents setlocalversion from appending the branch name a second time.\n          export LOCALVERSION=""
 
           # tz_deploy_tzar embeds startup.tzar via the absolute /drivers path.
           sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
 
           make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
-          scripts/config --file out/.config --set-str LOCALVERSION "-p6-Eureka-R24U-KSU_R24U"
+          scripts/config --file out/.config --set-str LOCALVERSION "-R24U-KSU_R24U"
           scripts/config --file out/.config --disable LOCALVERSION_AUTO
           scripts/config --file out/.config --enable MODVERSIONS
           scripts/config --file out/.config --disable MODULE_SIG
@@ -74,7 +74,57 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             KDIR=$PWD/out
 
-          modinfo /tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
+          MODULE=/tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko
+          modinfo "$MODULE"
+
+          KERNEL_RELEASE=$(make -s O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r \
+            LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CC=clang CLANG_TRIPLE=aarch64-linux-gnu- CROSS_COMPILE=aarch64-linux-gnu- \
+            LOCALVERSION= kernelrelease)
+          EXPECTED_RELEASE="4.4.302-p6-Eureka-R24U-KSU_R24U"
+          echo "Kernel release prepared: $KERNEL_RELEASE"
+          test "$KERNEL_RELEASE" = "$EXPECTED_RELEASE" || {
+            echo "ERROR: unexpected kernel release; expected $EXPECTED_RELEASE"
+            exit 1
+          }
+
+          python3 - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+
+          module = "/tmp/kexec-mod/kernel/arch/arm64/kexec_mod_arm64.ko"
+          symvers = Path("out/Module.symvers")
+          if not symvers.is_file():
+              raise SystemExit("ERROR: out/Module.symvers is missing")
+
+          kernel_crc = None
+          for line in symvers.read_text().splitlines():
+              fields = line.split()
+              if len(fields) >= 2 and fields[1] == "module_layout":
+                  kernel_crc = fields[0].lower()
+                  break
+          if not kernel_crc:
+              raise SystemExit("ERROR: module_layout is absent from out/Module.symvers")
+
+          dumped = subprocess.check_output(
+              ["modprobe", "--dump-modversions", module], text=True
+          )
+          module_crc = None
+          for line in dumped.splitlines():
+              fields = line.split()
+              if len(fields) >= 2 and fields[1] == "module_layout":
+                  module_crc = fields[0].lower()
+                  break
+          if not module_crc:
+              raise SystemExit("ERROR: module has no __versions entry for module_layout")
+
+          print(f"Kernel Module.symvers module_layout CRC: {kernel_crc}")
+          print(f"Module __versions module_layout CRC:     {module_crc}")
+          if module_crc != kernel_crc:
+              raise SystemExit("ERROR: module_layout CRC mismatch; refusing to upload module")
+          print("PASS: module_layout CRC matches this Eureka kernel build")
+          PY
 
           make -C /tmp/kexec-mod/user
 
