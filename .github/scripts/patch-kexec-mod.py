@@ -23,6 +23,33 @@ if uaccess_include not in driver_source:
 if driver_source.count(uaccess_include) != 1:
     raise SystemExit("linux/uaccess.h include validation failed")
 
+# The security_kernel_load_data()/LOADING_KEXEC_IMAGE LSM hook was added
+# after the Linux 4.4 baseline used by Eureka. Keep the legacy CAP_SYS_BOOT
+# and kexec_load_disabled authorization checks, and drop only this newer hook.
+kexec_source_path = Path("/tmp/kexec-mod/kernel/kexec.c")
+kexec_source = kexec_source_path.read_text()
+security_block = """\tint result;
+
+\t/* We only trust the superuser with rebooting the system. */
+\tif (!capable(CAP_SYS_BOOT) || kexec_load_disabled)
+\t\treturn -EPERM;
+
+\t/* Permit LSMs and IMA to fail the kexec */
+\tresult = security_kernel_load_data(LOADING_KEXEC_IMAGE);
+\tif (result < 0)
+\t\treturn result;
+"""
+legacy_block = """\t/* We only trust the superuser with rebooting the system. */
+\tif (!capable(CAP_SYS_BOOT) || kexec_load_disabled)
+\t\treturn -EPERM;
+"""
+if kexec_source.count(security_block) != 1:
+    raise SystemExit("Could not locate the expected newer LSM check in kexec.c")
+kexec_source = kexec_source.replace(security_block, legacy_block, 1)
+kexec_source_path.write_text(kexec_source)
+if "security_kernel_load_data" in kexec_source or "LOADING_KEXEC_IMAGE" in kexec_source:
+    raise SystemExit("Newer LSM kexec hook remains after compatibility patch")
+
 common_header = Path("/tmp/kexec-mod/kernel/kexec.h")
 common = common_header.read_text()
 new_crash_include = "#include <linux/crash_core.h>"
