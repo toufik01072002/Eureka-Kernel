@@ -27,7 +27,7 @@ jobs:
           test -x toolchain/bin/clang
           toolchain/bin/clang --version
 
-            - name: 4. Configure Stable A20 + Enable CONFIG_KEXEC=y
+      - name: 4. Configure Stable A20 + Enable CONFIG_KEXEC=y
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -45,7 +45,6 @@ jobs:
 
           echo "=== VÉRIFICATION CONFIG_KEXEC & KSU ==="
           grep -E "CONFIG_KEXEC|CONFIG_KSU=" out/.config
-
 
       - name: 5. Compile Kernel Image (Clang 14 / LLD)
         run: |
