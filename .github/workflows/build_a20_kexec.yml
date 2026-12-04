@@ -23,7 +23,9 @@ jobs:
 
       - name: 3. Clone Vortex-Clang Toolchain (Officielle Eureka)
         run: |
-          git clone --depth=1 https://github.com toolchain/
+          git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain/
+          test -x toolchain/bin/clang
+          toolchain/bin/clang --version
 
       - name: 4. Configure SM-A205X + Enable CONFIG_KEXEC=y
         run: |
@@ -61,7 +63,6 @@ jobs:
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U-KEXEC"
           export PATH="$PWD/toolchain/bin:${PATH}"
-          export LD_LIBRARY_PATH="$PWD/toolchain/lib:${LD_LIBRARY_PATH}"
 
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
