@@ -141,6 +141,28 @@ p.write_text(s)
 if re.search(r"^\\s*mov\\s+x0,\\s*#HVC_SOFT_RESTART\\s*$", s, re.M) or re.search(r"^\\s*hvc\\s+#0\\b", s, re.M):
     raise SystemExit("HVC instruction remains in EL1-only cpu-reset.S")
 
+# Eureka 4.4 predates the ARM64 HYP-stub constants consumed by
+# kexec-mod's hyp-shim.S. Keep the architectural ABI values used by Linux:
+# HVC_SOFT_RESTART=1 and HVC_STUB_ERR/ARM_EXCEPTION_HYP_GONE=0x0badca11.
+p = root / "hyp-shim.S"
+s = p.read_text()
+hyp_anchor = "#include <asm/virt.h>\\n"
+hyp_compat = """#include <asm/virt.h>
+
+#ifndef HVC_SOFT_RESTART
+#define HVC_SOFT_RESTART 1
+#endif
+#ifndef ARM_EXCEPTION_HYP_GONE
+#define ARM_EXCEPTION_HYP_GONE 0x0badca11
+#endif
+"""
+if s.count(hyp_anchor) != 1:
+    raise SystemExit("Could not locate hyp-shim.S compatibility include anchor")
+s = s.replace(hyp_anchor, hyp_compat, 1)
+p.write_text(s)
+if "HVC_SOFT_RESTART 1" not in s or "ARM_EXCEPTION_HYP_GONE 0x0badca11" not in s:
+    raise SystemExit("HYP shim constant compatibility validation failed")
+
 # Eureka 4.4 assembler.h provides dcache_line_size but predates the
 # raw_dcache_line_size alias and pre_disable_mmu_workaround used upstream.
 # The existing dcache_line_size reads CTR_EL0 directly in this tree; the
