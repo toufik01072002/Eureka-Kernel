@@ -81,6 +81,20 @@ p.write_text(s.replace(old, new, 1))
 p = root / "machine_kexec.c"
 s = p.read_text()
 
+# Eureka 4.4 has no asm/daifflags.h. Preserve the exact DAIF masking
+# semantics of local_daif_mask() with the architectural instruction.
+daif_include = "#include <asm/daifflags.h>\\n"
+if s.count(daif_include) != 1:
+    raise SystemExit("Could not locate daifflags.h include in machine_kexec.c")
+s = s.replace(daif_include, "", 1)
+daif_call = "       local_daif_mask();"
+daif_compat = '       asm volatile("msr daifset, #0xf" ::: "memory");'
+if s.count(daif_call) != 1:
+    raise SystemExit("Could not locate local_daif_mask() call")
+s = s.replace(daif_call, daif_compat, 1)
+if "asm/daifflags.h" in s or "local_daif_mask()" in s:
+    raise SystemExit("DAIF compatibility patch validation failed")
+
 # Replace the whole prepare function: its only incompatible operation is
 # cpus_are_stuck_in_kernel(), absent from this Linux 4.4 kernel.
 start_marker = "int machine_kexec_prepare(struct kimage *kimage)"
