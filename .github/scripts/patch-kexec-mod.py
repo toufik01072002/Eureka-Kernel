@@ -4,6 +4,17 @@ import re
 
 root = Path("/tmp/kexec-mod/kernel/arch/arm64")
 
+# Linux 4.4 Eureka predates linux/crash_core.h. The backported kexec
+# implementation does not use declarations from that header; remove only
+# this newer-kernel include instead of importing crash_dump.h (which
+# recursively includes the in-tree linux/kexec.h and conflicts with this copy).
+common_header = Path("/tmp/kexec-mod/kernel/kexec.h")
+common = common_header.read_text()
+new_crash_include = "#include <linux/crash_core.h>"
+if common.count(new_crash_include) != 1:
+    raise SystemExit("Could not locate the obsolete crash_core.h include")
+common_header.write_text(common.replace(new_crash_include, "", 1))
+
 # Eureka 4.4 lacks is_kernel_in_hyp_mode().
 p = root / "cpu-reset.h"
 s = p.read_text()
@@ -96,3 +107,8 @@ if "cpus_are_stuck_in_kernel" in s:
 print("kexec-mod ARM64 Eureka 4.4 helper adaptations applied and validated")
 
 # Keep the kexec-mod workflow path trigger synchronized with native A20 MODVERSIONS builds.
+
+# Validate the legacy-kernel header adaptation.
+common = common_header.read_text()
+if "#include <linux/crash_core.h>" in common:
+    raise SystemExit("linux/crash_core.h include remains")
