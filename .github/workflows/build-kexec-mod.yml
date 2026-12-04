@@ -89,6 +89,13 @@ jobs:
             exit 1
           }
 
+          MODULE_RELEASE=$(modinfo -F vermagic "$MODULE" | awk '{print $1}')
+          echo "Module vermagic release: $MODULE_RELEASE"
+          test "$MODULE_RELEASE" = "$EXPECTED_RELEASE" || {
+            echo "ERROR: module vermagic does not match the target kernel release"
+            exit 1
+          }
+
           python3 - <<'PY'
           import re
           import subprocess
