@@ -8,6 +8,21 @@ root = Path("/tmp/kexec-mod/kernel/arch/arm64")
 # implementation does not use declarations from that header; remove only
 # this newer-kernel include instead of importing crash_dump.h (which
 # recursively includes the in-tree linux/kexec.h and conflicts with this copy).
+# Linux 4.4's copy_from_user() declaration is provided by linux/uaccess.h.
+# The upstream driver omitted this include, so add it to the driver before
+# compiling the out-of-tree module.
+driver = Path("/tmp/kexec-mod/kernel/kexec_drv.c")
+driver_source = driver.read_text()
+uaccess_include = "#include <linux/uaccess.h>"
+if uaccess_include not in driver_source:
+    first_include = re.search(r"^#include\\s+<", driver_source, re.M)
+    if not first_include:
+        raise SystemExit("Could not locate kexec_drv.c include block")
+    driver_source = driver_source[:first_include.start()] + uaccess_include + "\\n" + driver_source[first_include.start():]
+    driver.write_text(driver_source)
+if driver_source.count(uaccess_include) != 1:
+    raise SystemExit("linux/uaccess.h include validation failed")
+
 common_header = Path("/tmp/kexec-mod/kernel/kexec.h")
 common = common_header.read_text()
 new_crash_include = "#include <linux/crash_core.h>"
