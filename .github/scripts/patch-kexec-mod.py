@@ -15,10 +15,10 @@ driver = Path("/tmp/kexec-mod/kernel/kexec_drv.c")
 driver_source = driver.read_text()
 uaccess_include = "#include <linux/uaccess.h>"
 if uaccess_include not in driver_source:
-    first_include = re.search(r"^#include\\s+<", driver_source, re.M)
+    first_include = re.search(r"^#include\s+<", driver_source, re.M)
     if not first_include:
         raise SystemExit("Could not locate kexec_drv.c include block")
-    driver_source = driver_source[:first_include.start()] + uaccess_include + "\\n" + driver_source[first_include.start():]
+    driver_source = driver_source[:first_include.start()] + uaccess_include + "\n" + driver_source[first_include.start():]
     driver.write_text(driver_source)
 if driver_source.count(uaccess_include) != 1:
     raise SystemExit("linux/uaccess.h include validation failed")
