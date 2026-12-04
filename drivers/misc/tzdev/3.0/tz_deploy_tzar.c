@@ -32,7 +32,7 @@
 __asm__ (
   ".section .init.data,\"aw\"\n"
   "tzdev_tzar_begin:\n"
-  ".incbin \"drivers/misc/tzdev/3.0/startup.tzar\"\n"
+  ".incbin \"/drivers/misc/tzdev/3.0/startup.tzar\"\n"
   "tzdev_tzar_end:\n"
   ".previous\n"
 );
