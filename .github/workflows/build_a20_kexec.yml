@@ -1,0 +1,82 @@
+name: Build Eureka R24U SM-A205X (CONFIG_KEXEC=y)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-eureka-a20:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: 1. Checkout Eureka-Kernel (R24U)
+        uses: actions/checkout@v4
+        with:
+          ref: R24U
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: 2. Install Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git \
+            libssl-dev libncurses5-dev lz4 python2 python3 unzip zip device-tree-compiler gawk
+
+      - name: 3. Clone Vortex-Clang Toolchain (Officielle Eureka)
+        run: |
+          git clone --depth=1 https://github.com toolchain/
+
+      - name: 4. Configure SM-A205X + Enable CONFIG_KEXEC=y
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export ANDROID_MAJOR_VERSION=r
+          export PLATFORM_VERSION=11
+          export KBUILD_BUILD_USER=Eureka
+          export KBUILD_BUILD_HOST=Eureka.org
+          export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U-KEXEC"
+
+          mkdir -p out
+          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
+
+          # Injection de CONFIG_KEXEC=y et dépendances
+          ./scripts/config --file out/.config \
+            -e KEXEC \
+            -e KEXEC_CORE \
+            -e PROC_FS \
+            -e SYSFS \
+            -d STRICT_KERNEL_RWX
+
+          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r olddefconfig
+
+          echo "=== VÉRIFICATION CONFIG_KEXEC ==="
+          grep -E "CONFIG_KEXEC|CONFIG_KSU" out/.config || true
+
+      - name: 5. Compile Kernel Image (Clang 14 / LLD)
+        run: |
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export ANDROID_MAJOR_VERSION=r
+          export PLATFORM_VERSION=11
+          export KBUILD_BUILD_USER=Eureka
+          export KBUILD_BUILD_HOST=Eureka.org
+          export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U-KEXEC"
+          export PATH="$PWD/toolchain/bin:${PATH}"
+          export LD_LIBRARY_PATH="$PWD/toolchain/lib:${LD_LIBRARY_PATH}"
+
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            ANDROID_MAJOR_VERSION=r \
+            LLVM_DIS=llvm-dis AR=llvm-ar NM=llvm-nm LD=ld.lld OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image
+
+          ls -lh out/arch/arm64/boot/Image
+
+      - name: 6. Upload Compiled Image Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eureka-R24U-A205X-KEXEC-Image
+          path: out/arch/arm64/boot/Image
