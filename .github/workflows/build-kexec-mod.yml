@@ -7,6 +7,7 @@ on:
       - R24U
     paths:
       - '.github/workflows/build-kexec-mod.yml'
+      - '.github/scripts/patch-kexec-mod.py'
 
 jobs:
   build:
