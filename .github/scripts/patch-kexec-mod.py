@@ -146,7 +146,7 @@ if re.search(r"^\\s*mov\\s+x0,\\s*#HVC_SOFT_RESTART\\s*$", s, re.M) or re.search
 # HVC_SOFT_RESTART=1 and HVC_STUB_ERR/ARM_EXCEPTION_HYP_GONE=0x0badca11.
 p = root / "hyp-shim.S"
 s = p.read_text()
-hyp_anchor = "#include <asm/virt.h>\\n"
+hyp_anchor = "#include <asm/virt.h>\n"
 hyp_compat = """#include <asm/virt.h>
 
 #ifndef HVC_SOFT_RESTART
