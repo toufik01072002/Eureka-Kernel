@@ -153,7 +153,7 @@ if "read_sysreg(CurrentEL) != CurrentEL_EL2" not in (root / "cpu-reset.h").read_
 s = (root / "machine_kexec.c").read_text()
 for needle in ("BUG_ON(num_online_cpus() > 1);",
                "flush_icache_range((uintptr_t)reboot_code_buffer",
-               "cpu_soft_restart(1, reboot_code_buffer_phys"):
+               "cpu_soft_restart(0, reboot_code_buffer_phys"):
     if needle not in s:
         raise SystemExit(f"ARM64 compatibility validation failed: {needle}")
 if "cpus_are_stuck_in_kernel" in s:
