@@ -114,7 +114,7 @@ if s.count(old) != 1:
 s = s.replace(old, "flush_icache_range((uintptr_t)reboot_code_buffer,", 1)
 
 old = "cpu_soft_restart(reboot_code_buffer_phys, kimage->head, kimage->start, 0);"
-new = "cpu_soft_restart(1, reboot_code_buffer_phys, kimage->head, kimage->start, 0);"
+new = "cpu_soft_restart(0, reboot_code_buffer_phys, kimage->head, kimage->start, 0);"
 if s.count(old) != 1:
     raise SystemExit("Could not locate cpu_soft_restart call")
 s = s.replace(old, new, 1)
