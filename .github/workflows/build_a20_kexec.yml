@@ -64,6 +64,10 @@ jobs:
           export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U-KEXEC"
           export PATH="$PWD/toolchain/bin:${PATH}"
 
+          # tz_deploy_tzar.c embeds startup.tzar using the kernel source absolute path.
+          sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
+          test -s /drivers/misc/tzdev/3.0/startup.tzar
+
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
             ANDROID_MAJOR_VERSION=r \
