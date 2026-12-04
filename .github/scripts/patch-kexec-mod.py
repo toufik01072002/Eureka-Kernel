@@ -50,6 +50,18 @@ kexec_source_path.write_text(kexec_source)
 if "security_kernel_load_data" in kexec_source or "LOADING_KEXEC_IMAGE" in kexec_source:
     raise SystemExit("Newer LSM kexec hook remains after compatibility patch")
 
+# Eureka's vendor mm API exposes totalram_pages() as a function.
+# The kexec-mod source uses the newer variable-style spelling.
+kexec_core_path = Path("/tmp/kexec-mod/kernel/kexec_core.c")
+kexec_core = kexec_core_path.read_text()
+old_totalram = "totalram_pages / 2"
+if kexec_core.count(old_totalram) != 2:
+    raise SystemExit("Expected exactly two totalram_pages variable references in kexec_core.c")
+kexec_core = kexec_core.replace(old_totalram, "totalram_pages() / 2")
+kexec_core_path.write_text(kexec_core)
+if kexec_core.count("totalram_pages() / 2") != 2:
+    raise SystemExit("totalram_pages() compatibility validation failed")
+
 common_header = Path("/tmp/kexec-mod/kernel/kexec.h")
 common = common_header.read_text()
 new_crash_include = "#include <linux/crash_core.h>"
