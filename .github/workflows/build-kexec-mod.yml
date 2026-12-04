@@ -35,6 +35,20 @@ jobs:
           # Keep only the remaining suffix; empty LOCALVERSION prevents the branch name being appended.
           export LOCALVERSION=""
 
+          # Eureka's vendor setlocalversion appends the Git branch name unconditionally.
+          # That would produce ..._R24U_R24U instead of the installed kernel release.
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path("scripts/setlocalversion")
+          s = p.read_text()
+          old = 'res="${res}${CONFIG_LOCALVERSION}${LOCALVERSION}_$(git -C "$srctree" rev-parse --abbrev-ref HEAD)"'
+          new = 'res="${res}${CONFIG_LOCALVERSION}${LOCALVERSION}"'
+          if s.count(old) != 1:
+              raise SystemExit("Could not uniquely locate branch suffix in scripts/setlocalversion")
+          p.write_text(s.replace(old, new))
+          print("Removed only the automatic Git-branch suffix from kernelrelease")
+          PY
+
           # tz_deploy_tzar embeds startup.tzar via the absolute /drivers path.
           sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
 
