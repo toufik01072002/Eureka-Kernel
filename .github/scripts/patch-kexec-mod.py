@@ -83,11 +83,11 @@ s = p.read_text()
 
 # Eureka 4.4 has no asm/daifflags.h. Preserve the exact DAIF masking
 # semantics of local_daif_mask() with the architectural instruction.
-daif_include = re.compile(r"^\\s*#include\\s+[<\"]asm/daifflags\\.h[>\"]\\s*$", re.M)
+daif_include = re.compile(r"^\s*#include\s+[<\"]asm/daifflags\.h[>\"]\s*$", re.M)
 s, include_count = daif_include.subn("", s)
 if include_count != 1:
     raise SystemExit("Could not locate exactly one daifflags.h include in machine_kexec.c")
-daif_call = re.compile(r"^\\s*local_daif_mask\\(\\);\\s*$", re.M)
+daif_call = re.compile(r"^\s*local_daif_mask\(\);\s*$", re.M)
 daif_compat = '       asm volatile("msr daifset, #0xf" ::: "memory");'
 s, call_count = daif_call.subn(daif_compat, s)
 if call_count != 1:
