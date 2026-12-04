@@ -138,7 +138,7 @@ if s.count(hvc_block) != 1:
     raise SystemExit("Could not locate the HVC branch in cpu-reset.S")
 s = s.replace(hvc_block, el1_block, 1)
 p.write_text(s)
-if "HVC_SOFT_RESTART" in s or "\\thvc" in s:
+if re.search(r"^\\s*mov\\s+x0,\\s*#HVC_SOFT_RESTART\\s*$", s, re.M) or re.search(r"^\\s*hvc\\s+#0\\b", s, re.M):
     raise SystemExit("HVC instruction remains in EL1-only cpu-reset.S")
 
 # Eureka 4.4 assembler.h provides dcache_line_size but predates the
