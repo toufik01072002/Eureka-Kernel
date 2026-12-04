@@ -27,7 +27,7 @@ jobs:
           test -x toolchain/bin/clang
           toolchain/bin/clang --version
 
-      - name: 4. Configure SM-A205X + Enable CONFIG_KEXEC=y
+            - name: 4. Configure Stable A20 + Enable CONFIG_KEXEC=y
         run: |
           export ARCH=arm64
           export SUBARCH=arm64
@@ -37,21 +37,15 @@ jobs:
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION="-p6-Eureka-R24U-KSU_R24U-KEXEC"
 
+          # Réglage identique à build.sh (OS_MENU option 2 : R vendor / Android 15)
+          sed -i 's/eureka_kernel_variant = <[0-9]*>;/eureka_kernel_variant = <3>;/' arch/arm64/boot/dts/exynos/dtb/exynos7885.dts || true
+
           mkdir -p out
-          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
+          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r a20_stable_kexec_defconfig
 
-          # Injection de CONFIG_KEXEC=y et dépendances
-          ./scripts/config --file out/.config \
-            -e KEXEC \
-            -e KEXEC_CORE \
-            -e PROC_FS \
-            -e SYSFS \
-            -d STRICT_KERNEL_RWX
+          echo "=== VÉRIFICATION CONFIG_KEXEC & KSU ==="
+          grep -E "CONFIG_KEXEC|CONFIG_KSU=" out/.config
 
-          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r olddefconfig
-
-          echo "=== VÉRIFICATION CONFIG_KEXEC ==="
-          grep -E "CONFIG_KEXEC|CONFIG_KSU" out/.config || true
 
       - name: 5. Compile Kernel Image (Clang 14 / LLD)
         run: |
