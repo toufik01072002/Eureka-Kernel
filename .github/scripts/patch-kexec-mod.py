@@ -159,9 +159,21 @@ hyp_compat = """#include <asm/virt.h>
 if s.count(hyp_anchor) != 1:
     raise SystemExit("Could not locate hyp-shim.S compatibility include anchor")
 s = s.replace(hyp_anchor, hyp_compat, 1)
+
+# GNU/LLVM AArch64 assemblers cannot encode 0x0badca11 in a single MOV
+# immediate. Build the ABI error value explicitly with MOVZ + MOVK.
+old_hyp_error = "\t mov x0, #ARM_EXCEPTION_HYP_GONE"
+if old_hyp_error not in s:
+    old_hyp_error = "\tmov\tx0, #ARM_EXCEPTION_HYP_GONE"
+new_hyp_error = "\tmovz\tx0, #0xca11\n\tmovk\tx0, #0x0bad, lsl #16"
+if s.count(old_hyp_error) != 1:
+    raise SystemExit("Could not locate hyp-shim.S HYP-gone immediate")
+s = s.replace(old_hyp_error, new_hyp_error, 1)
 p.write_text(s)
 if "HVC_SOFT_RESTART 1" not in s or "ARM_EXCEPTION_HYP_GONE 0x0badca11" not in s:
     raise SystemExit("HYP shim constant compatibility validation failed")
+if new_hyp_error not in s:
+    raise SystemExit("HYP-gone MOVZ/MOVK compatibility validation failed")
 
 # Eureka 4.4 assembler.h provides dcache_line_size but predates the
 # raw_dcache_line_size alias and pre_disable_mmu_workaround used upstream.
