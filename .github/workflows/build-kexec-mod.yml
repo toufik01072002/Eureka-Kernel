@@ -28,11 +28,12 @@ jobs:
 
       - name: Prepare Eureka Kernel (exynos7885-a20_defconfig + Vortex-Clang)
         run: |
-          rm -f localversion*
           export PATH="$PWD/toolchain/bin:$PATH"
           export LD_LIBRARY_PATH="$PWD/toolchain/lib:$LD_LIBRARY_PATH"
           export ARCH=arm64
-          # Makefile EXTRAVERSION=-p6 and localversion=-Eureka already provide the prefix.\n          # Keep only the remaining release suffix here; an explicitly empty LOCALVERSION\n          # prevents setlocalversion from appending the branch name a second time.\n          export LOCALVERSION=""
+          # Makefile EXTRAVERSION=-p6 and the tracked localversion=-Eureka provide the prefix.
+          # Keep only the remaining suffix; empty LOCALVERSION prevents the branch name being appended.
+          export LOCALVERSION=""
 
           # tz_deploy_tzar embeds startup.tzar via the absolute /drivers path.
           sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
