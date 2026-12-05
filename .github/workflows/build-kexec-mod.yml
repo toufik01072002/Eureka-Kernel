@@ -49,10 +49,12 @@ jobs:
           print("Removed only the automatic Git-branch suffix from kernelrelease")
           PY
 
-          # tz_deploy_tzar embeds startup.tzar via the absolute /drivers path.
-          sudo ln -s "$GITHUB_WORKSPACE/drivers" /drivers
-
           make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_defconfig
+
+          # tz_deploy_tzar.S uses a source-relative .incbin path while the
+          # assembler runs from O=out. Expose the tracked drivers tree inside
+          # the output tree so startup.tzar is found during vmlinux linking.
+          ln -sfn "$GITHUB_WORKSPACE/drivers" "$GITHUB_WORKSPACE/out/drivers"
           scripts/config --file out/.config --set-str LOCALVERSION "-R24U-KSU_R24U"
           scripts/config --file out/.config --disable LOCALVERSION_AUTO
           scripts/config --file out/.config --enable MODVERSIONS
