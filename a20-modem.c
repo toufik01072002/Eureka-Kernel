@@ -8,23 +8,24 @@
 #include <poll.h>
 #include <arpa/inet.h>
 
-/* En-tête IPC Samsung v5 vu par l'espace utilisateur sur /dev/umts_ipc0 (Exynos modem_v1) */
+/* En-tête exact observé sur /dev/umts_ipc0 (Exynos 7884 modem_v1 - 7 octets) */
 struct __attribute__((packed)) ipc_hdr {
-    uint8_t msg_seq;     /* Numéro de séquence */
-    uint8_t ack_seq;     /* Acquittement */
-    uint8_t main_cmd;    /* Groupe de commande */
-    uint8_t sub_cmd;     /* Sous-commande */
-    uint8_t cmd_type;    /* Type (EXEC=1, GET=2, SET=3, CFRM=4, EVENT=5) */
+    uint16_t len;        /* Longueur totale en little-endian (header 7B + payload) */
+    uint8_t  msg_seq;    /* Numéro de séquence */
+    uint8_t  ack_seq;    /* Acquittement */
+    uint8_t  main_cmd;   /* Groupe de commande */
+    uint8_t  sub_cmd;    /* Sous-commande */
+    uint8_t  cmd_type;   /* Type (EXEC=1, GET=2, SET=3, CFRM=4, EVENT=5) */
 };
 
-/* Groupes et commandes IPC */
+/* Groupes IPC exacts confirmés par le dump RX du Shannon 310 */
 #define IPC_GROUP_PWR         0x01
 #define IPC_PWR_PHONE_STATE   0x02
 
-#define IPC_GROUP_NET         0x08
+#define IPC_GROUP_NET         0x0A
 #define IPC_NET_REGIST        0x05
 
-#define IPC_GROUP_GPRS        0x0D
+#define IPC_GROUP_GPRS        0x0B
 #define IPC_GPRS_DEFINE_PDP   0x01
 #define IPC_GPRS_PDP_CONTEXT  0x04
 #define IPC_GPRS_IP_CONFIG    0x05
@@ -73,11 +74,11 @@ static uint8_t seq_id = 1;
 
 static void print_hex(const char *tag, const uint8_t *buf, ssize_t len)
 {
-    printf("%s (len=%zd): ", tag, len);
-    for (ssize_t i = 0; i < len && i < 32; i++) {
+    printf("%s (n=%zd): ", tag, len);
+    for (ssize_t i = 0; i < len && i < 48; i++) {
         printf("%02X ", buf[i]);
     }
-    if (len > 32) printf("...");
+    if (len > 48) printf("...");
     printf("\n");
     fflush(stdout);
 }
@@ -90,6 +91,7 @@ static int send_ipc(int fd, uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     if (!buf) return -1;
 
     struct ipc_hdr *hdr = (struct ipc_hdr *)buf;
+    hdr->len      = (uint16_t)total_len;
     hdr->msg_seq  = seq_id++;
     hdr->ack_seq  = 0;
     hdr->main_cmd = main_cmd;
@@ -122,6 +124,11 @@ static void configure_network(const struct ipc_gprs_ip_config_noti *cfg)
     printf("     DNS2 : %s\n", dns2_str);
     fflush(stdout);
 
+    if (cfg->ip[0] == 0) {
+        printf("[4G] Attention: IP nulle reçue, attente du paquet suivant...\n");
+        return;
+    }
+
     system("ip link set rmnet0 down 2>/dev/null");
     system("ip addr flush dev rmnet0 2>/dev/null");
 
@@ -152,17 +159,14 @@ int main(int argc, char **argv)
     }
 
     int fd_rfs = open("/dev/umts_rfs0", O_RDWR | O_NOCTTY | O_NONBLOCK);
-    if (fd_rfs < 0) {
-        perror("Attention: /dev/umts_rfs0 non ouvert");
-    }
 
     printf("=== Démarrage connexion 4G Exynos 7884 (APN: %s) ===\n", apn);
     fflush(stdout);
 
-    /* 1. Passage radio en mode NORMAL (sortie mode avion) */
+    /* 1. Passage radio en mode NORMAL */
     struct ipc_pwr_phone_state_set pwr = { .state = 0x0202 };
     send_ipc(fd_ipc, IPC_GROUP_PWR, IPC_PWR_PHONE_STATE, IPC_TYPE_EXEC, &pwr, sizeof(pwr));
-    sleep(3);
+    sleep(2);
 
     /* 2. Définition du contexte PDP (CID 1 = djezzy.internet) */
     struct ipc_gprs_define_pdp_set def_pdp;
@@ -183,7 +187,7 @@ int main(int argc, char **argv)
     act_pdp.auth_type = 0;
     send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
 
-    /* 4. Boucle d'écoute et maintien de la session */
+    /* 4. Boucle d'écoute */
     uint8_t rx_buf[4096];
     uint8_t rfs_buf[4096];
     struct pollfd pfds[2];
@@ -196,6 +200,8 @@ int main(int argc, char **argv)
     while (1) {
         int ret = poll(pfds, (fd_rfs >= 0) ? 2 : 1, 5000);
         if (ret == 0 && !pdp_retried) {
+            send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
+            sleep(1);
             send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
             pdp_retried = 1;
             continue;
@@ -205,8 +211,8 @@ int main(int argc, char **argv)
             if (n >= (ssize_t)sizeof(struct ipc_hdr)) {
                 struct ipc_hdr *h = (struct ipc_hdr *)rx_buf;
                 print_hex("[RX]", rx_buf, n);
-                printf("     -> seq=%u ack=%u main=0x%02X sub=0x%02X type=0x%02X\n",
-                       h->msg_seq, h->ack_seq, h->main_cmd, h->sub_cmd, h->cmd_type);
+                printf("     -> len=%u seq=%u ack=%u main=0x%02X sub=0x%02X type=0x%02X\n",
+                       h->len, h->msg_seq, h->ack_seq, h->main_cmd, h->sub_cmd, h->cmd_type);
                 fflush(stdout);
 
                 if (h->main_cmd == IPC_GROUP_GPRS && h->sub_cmd == IPC_GPRS_IP_CONFIG &&
@@ -215,6 +221,8 @@ int main(int argc, char **argv)
                         (struct ipc_gprs_ip_config_noti *)(rx_buf + sizeof(struct ipc_hdr));
                     configure_network(ipcfg);
                 } else if (h->main_cmd == IPC_GROUP_NET && h->sub_cmd == IPC_NET_REGIST) {
+                    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
+                    sleep(1);
                     send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
                 }
             }
