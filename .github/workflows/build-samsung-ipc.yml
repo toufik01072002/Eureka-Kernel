@@ -27,31 +27,33 @@ jobs:
           mkdir -p out
           docker run --rm --platform linux/arm64 \
             -v "$PWD/out:/out" \
-            alpine:3.24 /bin/sh -euxc '
-              apk add --no-cache \
-                git build-base autoconf automake libtool pkgconf \
-                openssl-dev linux-headers file binutils
+            alpine:3.24 /bin/sh -s <<'ALPINE_SCRIPT'
+          set -eux
 
-              git clone --depth 1 --branch cm-14.1 \
-                https://github.com/LineageOS/android_external_libsamsung-ipc.git /src
-              cd /src
+          apk add --no-cache \
+            git build-base autoconf automake libtool pkgconf \
+            openssl-dev linux-headers file binutils
 
-              # Fix missing timeval declarations in the legacy public headers.
-              sed -i '/#include <time.h>/a #include <sys/time.h>' include/samsung-ipc.h
-              sed -i '/#define __XMM626_SEC_MODEM_H__/i #include <sys/time.h>' samsung-ipc/devices/xmm626/xmm626_sec_modem.h
+          git clone --depth 1 --branch cm-14.1 \
+            https://github.com/LineageOS/android_external_libsamsung-ipc.git /src
+          cd /src
 
-              ./autogen.sh --prefix=/usr --enable-debug
-              make -j"$(nproc)"
-              make DESTDIR=/out install
+          # Fix missing timeval declarations in the legacy public headers.
+          sed -i '/#include <time.h>/a #include <sys/time.h>' include/samsung-ipc.h
+          sed -i '/#define __XMM626_SEC_MODEM_H__/i #include <sys/time.h>' samsung-ipc/devices/xmm626/xmm626_sec_modem.h
 
-              echo "=== Installed library files ==="
-              find /out -type f -name "libsamsung-ipc.so*"
-              LIB="$(find /out -type f -name "libsamsung-ipc.so*" | head -n 1)"
-              test -n "$LIB"
-              file "$LIB"
-              readelf -h "$LIB"
-              readelf -d "$LIB"
-            '
+          ./autogen.sh --prefix=/usr --enable-debug
+          make -j"$(nproc)"
+          make DESTDIR=/out install
+
+          echo "=== Installed library files ==="
+          find /out -type f -name "libsamsung-ipc.so*"
+          LIB="$(find /out -type f -name "libsamsung-ipc.so*" | head -n 1)"
+          test -n "$LIB"
+          file "$LIB"
+          readelf -h "$LIB"
+          readelf -d "$LIB"
+          ALPINE_SCRIPT
 
       - name: Upload libsamsung-ipc artifact
         uses: actions/upload-artifact@v4
