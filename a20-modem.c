@@ -11,7 +11,7 @@
 /* En-tête TX (9 octets : 0x7F + 0x00 + len(=total-2) + msg_seq + ack_seq + main + sub + type) */
 struct __attribute__((packed)) ipc_tx_hdr {
     uint8_t  start;      /* 0x7F */
-    uint8_t  config;     /* 0x00 (pas de padding) */
+    uint8_t  config;     /* 0x00 */
     uint16_t len;        /* Longueur en little-endian EXCLUANT start et config (total_len - 2) */
     uint8_t  msg_seq;    /* Numéro de séquence */
     uint8_t  ack_seq;    /* Acquittement */
@@ -30,14 +30,14 @@ struct __attribute__((packed)) ipc_rx_hdr {
     uint8_t  cmd_type;
 };
 
-/* Groupes IPC exacts du Shannon 310 */
+/* Groupes IPC exacts confirmés par vos trames RX (main=0x08 et main=0x0D) */
 #define IPC_GROUP_PWR         0x01
 #define IPC_PWR_PHONE_STATE   0x02
 
-#define IPC_GROUP_NET         0x0A
+#define IPC_GROUP_NET         0x08
 #define IPC_NET_REGIST        0x05
 
-#define IPC_GROUP_GPRS        0x0B
+#define IPC_GROUP_GPRS        0x0D
 #define IPC_GPRS_DEFINE_PDP   0x01
 #define IPC_GPRS_PDP_CONTEXT  0x04
 #define IPC_GPRS_IP_CONFIG    0x05
@@ -119,7 +119,7 @@ static int send_ipc(int fd, uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     print_hex("[TX]", buf, (ssize_t)total_len);
     ssize_t w = write(fd, buf, total_len);
     if (w < 0) perror("[TX ERR]");
-    else printf("[TX OK] %zd octets écrits dans /dev/umts_ipc0\n", w);
+    else printf("[TX OK] %zd octets écrits\n", w);
     fflush(stdout);
     free(buf);
     return (w == (ssize_t)total_len) ? 0 : -1;
@@ -177,7 +177,9 @@ int main(int argc, char **argv)
     int fd_rfs = open("/dev/umts_rfs0", O_RDWR | O_NOCTTY | O_NONBLOCK);
 
     printf("=== Démarrage connexion 4G Exynos 7884 (APN: %s) ===\n", apn);
+    printf("Attente démarrage modem Shannon 310 (5s)...\n");
     fflush(stdout);
+    sleep(5);
 
     /* 1. Passage radio en mode NORMAL */
     struct ipc_pwr_phone_state_set pwr = { .state = 0x0202 };
