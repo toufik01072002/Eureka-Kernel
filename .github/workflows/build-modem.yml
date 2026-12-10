@@ -1,0 +1,22 @@
+name: Build A20 4G Modem
+on: [push, workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install musl ARM64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-aarch64-linux-gnu musl-tools
+          wget -q https://musl.cc
+          tar -xzf aarch64-linux-musl-cross.tgz
+      - name: Compile static binary
+        run: |
+          ./aarch64-linux-musl-cross/bin/aarch64-linux-musl-gcc -O2 -static a20-modem.c -o a20-modem
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: a20-modem
+          path: a20-modem
