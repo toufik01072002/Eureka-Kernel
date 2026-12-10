@@ -36,6 +36,10 @@ jobs:
                 https://github.com/LineageOS/android_external_libsamsung-ipc.git /src
               cd /src
 
+              # Fix missing timeval declarations in the legacy public headers.
+              sed -i '/#include <time.h>/a #include <sys/time.h>' include/samsung-ipc.h
+              sed -i '/#define __XMM626_SEC_MODEM_H__/i #include <sys/time.h>' samsung-ipc/devices/xmm626/xmm626_sec_modem.h
+
               ./autogen.sh --prefix=/usr --enable-debug
               make -j"$(nproc)"
               make DESTDIR=/out install
