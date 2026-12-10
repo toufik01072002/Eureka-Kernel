@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 
 /* En-tête TX (9 octets) */
@@ -54,7 +55,7 @@ struct __attribute__((packed)) ipc_pwr_phone_state_set {
 struct __attribute__((packed)) shannon_define_pdp {
     uint8_t enable;       /* 1 */
     uint8_t cid;          /* 1 */
-    uint8_t pdp_type;     /* 0x01 = IPv4, 0x03 = IPv4v6 */
+    uint8_t pdp_type;     /* 0x01 = IPv4 */
     char    apn[101];     /* APN null-terminated */
     uint8_t pdp_addr[16]; /* 0 */
 };
@@ -79,20 +80,23 @@ struct __attribute__((packed)) ipc_gprs_ip_config_noti {
     uint8_t mask[4];
 };
 
+static int fd_ipc = -1;
+static int fd_rfs = -1;
 static uint8_t seq_id = 1;
+static volatile int net_registered = 0;
 
 static void print_hex(const char *tag, const uint8_t *buf, ssize_t len)
 {
     printf("%s (n=%zd): ", tag, len);
-    for (ssize_t i = 0; i < len && i < 48; i++) {
+    for (ssize_t i = 0; i < len && i < 64; i++) {
         printf("%02X ", buf[i]);
     }
-    if (len > 48) printf("...");
+    if (len > 64) printf("...");
     printf("\n");
     fflush(stdout);
 }
 
-static int send_ipc(int fd, uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
+static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
                     const void *payload, size_t payload_len)
 {
     size_t total_len = sizeof(struct ipc_tx_hdr) + payload_len;
@@ -114,7 +118,7 @@ static int send_ipc(int fd, uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     }
 
     print_hex("[TX]", buf, (ssize_t)total_len);
-    ssize_t w = write(fd, buf, total_len);
+    ssize_t w = write(fd_ipc, buf, total_len);
     if (w < 0) perror("[TX ERR]");
     else printf("[TX OK] %zd octets écrits\n", w);
     fflush(stdout);
@@ -159,57 +163,9 @@ static void configure_network(const struct ipc_gprs_ip_config_noti *cfg)
     fflush(stdout);
 }
 
-int main(int argc, char **argv)
+static void *rx_thread_fn(void *arg)
 {
-    const char *apn = (argc > 1) ? argv[1] : "djezzy.internet";
-    int fd_ipc = open("/dev/umts_ipc0", O_RDWR | O_NOCTTY);
-    if (fd_ipc < 0) {
-        perror("Erreur ouverture /dev/umts_ipc0");
-        return 1;
-    }
-
-    int fd_rfs = open("/dev/umts_rfs0", O_RDWR | O_NOCTTY | O_NONBLOCK);
-
-    printf("=== Démarrage connexion 4G Exynos 7884 (APN: %s) ===\n", apn);
-    printf("Attente démarrage modem Shannon 310 (5s)...\n");
-    fflush(stdout);
-    sleep(5);
-
-    /* 1. Passage radio en mode NORMAL */
-    struct ipc_pwr_phone_state_set pwr = { .state = 0x0202 };
-    send_ipc(fd_ipc, IPC_GROUP_PWR, IPC_PWR_PHONE_STATE, IPC_TYPE_EXEC, &pwr, sizeof(pwr));
-    sleep(2);
-
-    /* 2. Lecture état PDP et IP existants */
-    uint8_t cid_query = 1;
-    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_GET, NULL, 0);
-    sleep(1);
-    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
-    sleep(1);
-
-    /* 3. Définition du contexte PDP Shannon 310 (CID 1) */
-    struct shannon_define_pdp def_pdp;
-    memset(&def_pdp, 0, sizeof(def_pdp));
-    def_pdp.enable   = 1;
-    def_pdp.cid      = 1;
-    def_pdp.pdp_type = 0x01; /* IPv4 */
-    strncpy(def_pdp.apn, apn, sizeof(def_pdp.apn) - 1);
-    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
-    sleep(2);
-
-    /* 4. Activation de la session Data Shannon 310 (CID 1) */
-    struct shannon_pdp_context act_pdp;
-    memset(&act_pdp, 0, sizeof(act_pdp));
-    act_pdp.enable    = 1;
-    act_pdp.cid       = 1;
-    act_pdp.auth_type = 0;
-    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
-    sleep(2);
-
-    /* 5. Demande explicite de la configuration IP */
-    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
-
-    /* 6. Boucle d'écoute */
+    (void)arg;
     uint8_t rx_buf[4096];
     uint8_t rfs_buf[4096];
     struct pollfd pfds[2];
@@ -218,9 +174,8 @@ int main(int argc, char **argv)
     pfds[1].fd = (fd_rfs >= 0) ? fd_rfs : -1;
     pfds[1].events = POLLIN;
 
-    int activated_once = 0;
     while (1) {
-        int ret = poll(pfds, (fd_rfs >= 0) ? 2 : 1, 5000);
+        int ret = poll(pfds, (fd_rfs >= 0) ? 2 : 1, 1000);
         if (ret > 0 && (pfds[0].revents & POLLIN)) {
             ssize_t n = read(fd_ipc, rx_buf, sizeof(rx_buf));
             if (n >= (ssize_t)sizeof(struct ipc_rx_hdr)) {
@@ -230,19 +185,14 @@ int main(int argc, char **argv)
                        h->len, h->msg_seq, h->ack_seq, h->main_cmd, h->sub_cmd, h->cmd_type);
                 fflush(stdout);
 
+                if (h->main_cmd == IPC_GROUP_NET && h->sub_cmd == IPC_NET_REGIST) {
+                    net_registered = 1;
+                }
                 if (h->main_cmd == IPC_GROUP_GPRS && h->sub_cmd == IPC_GPRS_IP_CONFIG &&
                     n >= (ssize_t)(sizeof(struct ipc_rx_hdr) + sizeof(struct ipc_gprs_ip_config_noti))) {
                     struct ipc_gprs_ip_config_noti *ipcfg =
                         (struct ipc_gprs_ip_config_noti *)(rx_buf + sizeof(struct ipc_rx_hdr));
                     configure_network(ipcfg);
-                } else if (h->main_cmd == IPC_GROUP_NET && h->sub_cmd == IPC_NET_REGIST && !activated_once) {
-                    activated_once = 1;
-                    sleep(1);
-                    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
-                    sleep(1);
-                    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
-                    sleep(1);
-                    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
                 }
             }
         }
@@ -250,8 +200,69 @@ int main(int argc, char **argv)
             read(fd_rfs, rfs_buf, sizeof(rfs_buf));
         }
     }
+    return NULL;
+}
 
-    close(fd_ipc);
-    if (fd_rfs >= 0) close(fd_rfs);
+int main(int argc, char **argv)
+{
+    const char *apn = (argc > 1) ? argv[1] : "djezzy.internet";
+    fd_ipc = open("/dev/umts_ipc0", O_RDWR | O_NOCTTY);
+    if (fd_ipc < 0) {
+        perror("Erreur ouverture /dev/umts_ipc0");
+        return 1;
+    }
+
+    fd_rfs = open("/dev/umts_rfs0", O_RDWR | O_NOCTTY | O_NONBLOCK);
+
+    pthread_t rx_tid;
+    pthread_create(&rx_tid, NULL, rx_thread_fn, NULL);
+
+    printf("=== Démarrage connexion 4G Exynos 7884 (APN: %s) ===\n", apn);
+    printf("Attente accroche réseau Djezzy (max 8s)...\n");
+    fflush(stdout);
+
+    for (int i = 0; i < 8 && !net_registered; i++) {
+        sleep(1);
+    }
+
+    /* 1. Passage radio en mode NORMAL */
+    struct ipc_pwr_phone_state_set pwr = { .state = 0x0202 };
+    send_ipc(IPC_GROUP_PWR, IPC_PWR_PHONE_STATE, IPC_TYPE_EXEC, &pwr, sizeof(pwr));
+    sleep(1);
+
+    /* 2. Lecture état PDP et IP existants */
+    uint8_t cid_query = 1;
+    send_ipc(IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_GET, NULL, 0);
+    sleep(1);
+    send_ipc(IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
+    sleep(1);
+
+    /* 3. Définition du contexte PDP Shannon 310 (CID 1) */
+    struct shannon_define_pdp def_pdp;
+    memset(&def_pdp, 0, sizeof(def_pdp));
+    def_pdp.enable   = 1;
+    def_pdp.cid      = 1;
+    def_pdp.pdp_type = 0x01; /* IPv4 */
+    strncpy(def_pdp.apn, apn, sizeof(def_pdp.apn) - 1);
+    send_ipc(IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
+    sleep(1);
+
+    /* 4. Activation de la session Data Shannon 310 (CID 1) */
+    struct shannon_pdp_context act_pdp;
+    memset(&act_pdp, 0, sizeof(act_pdp));
+    act_pdp.enable    = 1;
+    act_pdp.cid       = 1;
+    act_pdp.auth_type = 0;
+    send_ipc(IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
+    sleep(2);
+
+    /* 5. Demande explicite de la configuration IP */
+    send_ipc(IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
+
+    /* Maintenir le processus actif */
+    while (1) {
+        sleep(10);
+    }
+
     return 0;
 }
