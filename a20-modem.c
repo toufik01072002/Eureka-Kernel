@@ -8,19 +8,19 @@
 #include <poll.h>
 #include <arpa/inet.h>
 
-/* En-tête TX (9 octets : 0x7F + 0x00 + len(=total-2) + msg_seq + ack_seq + main + sub + type) */
+/* En-tête TX (9 octets) */
 struct __attribute__((packed)) ipc_tx_hdr {
     uint8_t  start;      /* 0x7F */
     uint8_t  config;     /* 0x00 */
-    uint16_t len;        /* Longueur en little-endian EXCLUANT start et config (total_len - 2) */
-    uint8_t  msg_seq;    /* Numéro de séquence */
-    uint8_t  ack_seq;    /* Acquittement */
-    uint8_t  main_cmd;   /* Groupe de commande */
-    uint8_t  sub_cmd;    /* Sous-commande */
-    uint8_t  cmd_type;   /* Type */
+    uint16_t len;        /* total_len - 2 */
+    uint8_t  msg_seq;
+    uint8_t  ack_seq;
+    uint8_t  main_cmd;
+    uint8_t  sub_cmd;
+    uint8_t  cmd_type;
 };
 
-/* En-tête RX (7 octets : le pilote modem_v1 retire 0x7F 0x00 au read) */
+/* En-tête RX (7 octets) */
 struct __attribute__((packed)) ipc_rx_hdr {
     uint16_t len;
     uint8_t  msg_seq;
@@ -30,7 +30,6 @@ struct __attribute__((packed)) ipc_rx_hdr {
     uint8_t  cmd_type;
 };
 
-/* Groupes IPC exacts confirmés par vos trames RX (main=0x08 et main=0x0D) */
 #define IPC_GROUP_PWR         0x01
 #define IPC_PWR_PHONE_STATE   0x02
 
@@ -43,32 +42,30 @@ struct __attribute__((packed)) ipc_rx_hdr {
 #define IPC_GPRS_IP_CONFIG    0x05
 #define IPC_GPRS_CALL_STATUS  0x06
 
-/* Types de commandes */
 #define IPC_TYPE_EXEC         0x01
 #define IPC_TYPE_GET          0x02
 #define IPC_TYPE_SET          0x03
 
-/* Payloads */
 struct __attribute__((packed)) ipc_pwr_phone_state_set {
-    uint16_t state; /* 0x0202 = NORMAL / ONLINE */
+    uint16_t state;
 };
 
-struct __attribute__((packed)) ipc_gprs_define_pdp_set {
-    uint8_t enable;
-    uint8_t cid;
-    uint8_t magic;      /* 0x02 = IPv4 */
-    char    apn[124];
+/* Structure Shannon 310 IPC_GPRS_DEFINE_PDP_CONTEXT (120 octets) */
+struct __attribute__((packed)) shannon_define_pdp {
+    uint8_t enable;       /* 1 */
+    uint8_t cid;          /* 1 */
+    uint8_t pdp_type;     /* 0x01 = IPv4, 0x03 = IPv4v6 */
+    char    apn[101];     /* APN null-terminated */
+    uint8_t pdp_addr[16]; /* 0 */
 };
 
-struct __attribute__((packed)) ipc_gprs_pdp_context_set {
-    uint8_t enable;     /* 1 = activer */
-    uint8_t cid;
-    uint8_t magic1;     /* 0x13 */
-    uint8_t magic2;     /* 0x00 */
+/* Structure Shannon 310 IPC_GPRS_PDP_CONTEXT (67 octets) */
+struct __attribute__((packed)) shannon_pdp_context {
+    uint8_t enable;       /* 1 = activer */
+    uint8_t cid;          /* 1 */
+    uint8_t auth_type;    /* 0 = NONE */
     char    user[32];
     char    pass[32];
-    uint8_t unk[16];
-    uint8_t auth_type;  /* 0 = NONE */
 };
 
 struct __attribute__((packed)) ipc_gprs_ip_config_noti {
@@ -140,10 +137,7 @@ static void configure_network(const struct ipc_gprs_ip_config_noti *cfg)
     printf("     DNS2 : %s\n", dns2_str);
     fflush(stdout);
 
-    if (cfg->ip[0] == 0) {
-        printf("[4G] IP nulle reçue, attente du paquet suivant...\n");
-        return;
-    }
+    if (cfg->ip[0] == 0) return;
 
     system("ip link set rmnet0 down 2>/dev/null");
     system("ip addr flush dev rmnet0 2>/dev/null");
@@ -186,26 +180,36 @@ int main(int argc, char **argv)
     send_ipc(fd_ipc, IPC_GROUP_PWR, IPC_PWR_PHONE_STATE, IPC_TYPE_EXEC, &pwr, sizeof(pwr));
     sleep(2);
 
-    /* 2. Définition du contexte PDP (CID 1 = djezzy.internet) */
-    struct ipc_gprs_define_pdp_set def_pdp;
+    /* 2. Lecture état PDP et IP existants */
+    uint8_t cid_query = 1;
+    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_GET, NULL, 0);
+    sleep(1);
+    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
+    sleep(1);
+
+    /* 3. Définition du contexte PDP Shannon 310 (CID 1) */
+    struct shannon_define_pdp def_pdp;
     memset(&def_pdp, 0, sizeof(def_pdp));
-    def_pdp.enable = 1;
-    def_pdp.cid    = 1;
-    def_pdp.magic  = 0x02;
+    def_pdp.enable   = 1;
+    def_pdp.cid      = 1;
+    def_pdp.pdp_type = 0x01; /* IPv4 */
     strncpy(def_pdp.apn, apn, sizeof(def_pdp.apn) - 1);
     send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
     sleep(2);
 
-    /* 3. Activation de la session Data (CID 1) */
-    struct ipc_gprs_pdp_context_set act_pdp;
+    /* 4. Activation de la session Data Shannon 310 (CID 1) */
+    struct shannon_pdp_context act_pdp;
     memset(&act_pdp, 0, sizeof(act_pdp));
     act_pdp.enable    = 1;
     act_pdp.cid       = 1;
-    act_pdp.magic1    = 0x13;
     act_pdp.auth_type = 0;
     send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
+    sleep(2);
 
-    /* 4. Boucle d'écoute */
+    /* 5. Demande explicite de la configuration IP */
+    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
+
+    /* 6. Boucle d'écoute */
     uint8_t rx_buf[4096];
     uint8_t rfs_buf[4096];
     struct pollfd pfds[2];
@@ -214,16 +218,9 @@ int main(int argc, char **argv)
     pfds[1].fd = (fd_rfs >= 0) ? fd_rfs : -1;
     pfds[1].events = POLLIN;
 
-    int pdp_retried = 0;
+    int activated_once = 0;
     while (1) {
         int ret = poll(pfds, (fd_rfs >= 0) ? 2 : 1, 5000);
-        if (ret == 0 && !pdp_retried) {
-            send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
-            sleep(1);
-            send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
-            pdp_retried = 1;
-            continue;
-        }
         if (ret > 0 && (pfds[0].revents & POLLIN)) {
             ssize_t n = read(fd_ipc, rx_buf, sizeof(rx_buf));
             if (n >= (ssize_t)sizeof(struct ipc_rx_hdr)) {
@@ -238,10 +235,14 @@ int main(int argc, char **argv)
                     struct ipc_gprs_ip_config_noti *ipcfg =
                         (struct ipc_gprs_ip_config_noti *)(rx_buf + sizeof(struct ipc_rx_hdr));
                     configure_network(ipcfg);
-                } else if (h->main_cmd == IPC_GROUP_NET && h->sub_cmd == IPC_NET_REGIST) {
+                } else if (h->main_cmd == IPC_GROUP_NET && h->sub_cmd == IPC_NET_REGIST && !activated_once) {
+                    activated_once = 1;
+                    sleep(1);
                     send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_DEFINE_PDP, IPC_TYPE_SET, &def_pdp, sizeof(def_pdp));
                     sleep(1);
                     send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_PDP_CONTEXT, IPC_TYPE_SET, &act_pdp, sizeof(act_pdp));
+                    sleep(1);
+                    send_ipc(fd_ipc, IPC_GROUP_GPRS, IPC_GPRS_IP_CONFIG, IPC_TYPE_GET, &cid_query, 1);
                 }
             }
         }
