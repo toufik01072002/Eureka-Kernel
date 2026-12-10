@@ -8,11 +8,11 @@
 #include <poll.h>
 #include <arpa/inet.h>
 
-/* En-tête TX (9 octets : le pilote modem_v1 vérifie start=0x7F au write) */
+/* En-tête TX (9 octets : 0x7F + 0x00 + len(=total-2) + msg_seq + ack_seq + main + sub + type) */
 struct __attribute__((packed)) ipc_tx_hdr {
-    uint8_t  start;      /* 0x7F obligatoire pour write() sur /dev/umts_ipc0 */
-    uint8_t  config;     /* 0x00 */
-    uint16_t len;        /* Longueur totale en little-endian (9B + payload) */
+    uint8_t  start;      /* 0x7F */
+    uint8_t  config;     /* 0x00 (pas de padding) */
+    uint16_t len;        /* Longueur en little-endian EXCLUANT start et config (total_len - 2) */
     uint8_t  msg_seq;    /* Numéro de séquence */
     uint8_t  ack_seq;    /* Acquittement */
     uint8_t  main_cmd;   /* Groupe de commande */
@@ -105,7 +105,7 @@ static int send_ipc(int fd, uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     struct ipc_tx_hdr *hdr = (struct ipc_tx_hdr *)buf;
     hdr->start    = 0x7F;
     hdr->config   = 0x00;
-    hdr->len      = (uint16_t)total_len;
+    hdr->len      = (uint16_t)(total_len - 2);
     hdr->msg_seq  = seq_id++;
     hdr->ack_seq  = 0;
     hdr->main_cmd = main_cmd;
@@ -119,6 +119,8 @@ static int send_ipc(int fd, uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     print_hex("[TX]", buf, (ssize_t)total_len);
     ssize_t w = write(fd, buf, total_len);
     if (w < 0) perror("[TX ERR]");
+    else printf("[TX OK] %zd octets écrits dans /dev/umts_ipc0\n", w);
+    fflush(stdout);
     free(buf);
     return (w == (ssize_t)total_len) ? 0 : -1;
 }
