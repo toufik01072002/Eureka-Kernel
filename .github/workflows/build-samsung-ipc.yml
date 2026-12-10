@@ -2,6 +2,14 @@ name: Build libsamsung-ipc for Alpine ARM64
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - R24U
+    paths:
+      - .github/workflows/build-samsung-ipc.yml
+
+permissions:
+  contents: read
 
 jobs:
   build-alpine-arm64:
@@ -13,20 +21,37 @@ jobs:
           platforms: arm64
 
       - name: Build libsamsung-ipc inside Alpine ARM64
+        shell: bash
         run: |
+          set -euxo pipefail
           mkdir -p out
-          docker run --rm --platform linux/arm64 -v "$PWD/out:/out" alpine:latest /bin/sh -c '
-            apk add --no-cache git build-base autoconf automake libtool openssl-dev pkgconf linux-headers
-            git clone https://replicant.us /src
-            cd /src
-            ./autogen.sh
-            ./configure --prefix=/usr --enable-debug
-            make -j$(nproc)
-            make DESTDIR=/out install
-          '
+          docker run --rm --platform linux/arm64 \
+            -v "$PWD/out:/out" \
+            alpine:3.24 /bin/sh -euxc '
+              apk add --no-cache \
+                git build-base autoconf automake libtool pkgconf \
+                openssl-dev linux-headers file binutils
+
+              git clone --depth 1 --branch cm-14.1 \
+                https://github.com/LineageOS/android_external_libsamsung-ipc.git /src
+              cd /src
+
+              ./autogen.sh --prefix=/usr --enable-debug
+              make -j"$(nproc)"
+              make DESTDIR=/out install
+
+              echo "=== Installed library files ==="
+              find /out -type f -name "libsamsung-ipc.so*"
+              LIB="$(find /out -type f -name "libsamsung-ipc.so*" | head -n 1)"
+              test -n "$LIB"
+              file "$LIB"
+              readelf -h "$LIB"
+              readelf -d "$LIB"
+            '
 
       - name: Upload libsamsung-ipc artifact
         uses: actions/upload-artifact@v4
         with:
           name: libsamsung-ipc-alpine-aarch64
           path: out/
+          if-no-files-found: error
