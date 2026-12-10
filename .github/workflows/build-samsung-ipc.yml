@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euxo pipefail
           mkdir -p out
-          docker run --rm --platform linux/arm64 \
+          docker run --rm -i --platform linux/arm64 \
             -v "$PWD/out:/out" \
             alpine:3.24 /bin/sh -s <<'ALPINE_SCRIPT'
           set -eux
