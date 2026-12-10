@@ -1,0 +1,32 @@
+name: Build libsamsung-ipc for Alpine ARM64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-alpine-arm64:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Build libsamsung-ipc inside Alpine ARM64
+        run: |
+          mkdir -p out
+          docker run --rm --platform linux/arm64 -v "$PWD/out:/out" alpine:latest /bin/sh -c '
+            apk add --no-cache git build-base autoconf automake libtool openssl-dev pkgconf linux-headers
+            git clone https://replicant.us /src
+            cd /src
+            ./autogen.sh
+            ./configure --prefix=/usr --enable-debug
+            make -j$(nproc)
+            make DESTDIR=/out install
+          '
+
+      - name: Upload libsamsung-ipc artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libsamsung-ipc-alpine-aarch64
+          path: out/
