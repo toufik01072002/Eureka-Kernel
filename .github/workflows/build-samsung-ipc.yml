@@ -38,7 +38,7 @@ jobs:
           file a20-modem
           readelf -h a20-modem
           readelf -l a20-modem | grep -E 'INTERP|LOAD' || true
-          test "$(readelf -h a20-modem | awk '/Machine:/ {print $2, $3}')" = "AArch64"
+          test "$(readelf -h a20-modem | awk '/Machine:/ {print $2}')" = "AArch64"
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
