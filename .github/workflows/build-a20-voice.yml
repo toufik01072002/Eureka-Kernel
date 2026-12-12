@@ -2,8 +2,15 @@ name: Build a20-voice ARM64
 
 on:
   push:
-    branches: [ main, master ]
+    branches:
+      - R24U
+    paths:
+      - 'a20-voice.c'
+      - '.github/workflows/build-a20-voice.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -19,12 +26,16 @@ jobs:
 
       - name: Compile static ARM64 binary
         run: |
-          aarch64-linux-gnu-gcc -O2 -static -Wall a20-voice.c -o a20-voice
+          aarch64-linux-gnu-gcc -O2 -static -Wall -Wextra -Werror \
+            a20-voice.c -o a20-voice
           aarch64-linux-gnu-strip a20-voice
           file a20-voice
+          readelf -h a20-voice
 
       - name: Upload a20-voice artifact
         uses: actions/upload-artifact@v4
         with:
           name: a20-voice-arm64
           path: a20-voice
+          if-no-files-found: error
+          retention-days: 14
