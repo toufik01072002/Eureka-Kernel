@@ -7,9 +7,13 @@
 #include <errno.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/stat.h>
 #include <arpa/inet.h>
 
-/* En-tête IPC exact utilisé par libsec-ril.so sur /dev/umts_ipc0 (7 octets, sans 0x7F 0x00) */
+#define FIFO_PATH   "/tmp/voice.fifo"
+#define STATE_PATH  "/tmp/voice_state"
+
+/* En-tête IPC exact utilisé par libsec-ril.so sur /dev/umts_ipc0 (7 octets) */
 struct __attribute__((packed)) ipc_hdr {
     uint16_t len;        /* Longueur totale en little-endian (header 7B + payload) */
     uint8_t  msg_seq;    /* Numéro de séquence */
@@ -44,10 +48,32 @@ struct __attribute__((packed)) shannon_ip_config_payload {
     uint8_t dns2[4];     /* offset 18..21 */
 };
 
+/* Structure IPC_CALL_OUTGOING (0x02, 0x01) - 90 octets de payload (total = 97) */
+struct __attribute__((packed)) ril_call_outgoing_payload {
+    uint8_t type;        /* 0x01 = Voice */
+    uint8_t identity;    /* 0x01 = Default */
+    uint8_t num_len;     /* Longueur numéro */
+    uint8_t ton_npi;     /* 0x81 national, 0x91 international (+) */
+    char    number[86];  /* Numéro ASCII + padding zéros */
+};
+
 static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
 static volatile int net_registered = 0;
+static pthread_mutex_t tx_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void set_voice_state(const char *st, const char *num)
+{
+    FILE *f = fopen(STATE_PATH, "w");
+    if (f) {
+        fprintf(f, "%s %s\n", st, num ? num : "");
+        fclose(f);
+    }
+    chmod(STATE_PATH, 0666);
+    printf("[VOICE STATE] %s %s\n", st, num ? num : "");
+    fflush(stdout);
+}
 
 static void print_hex(const char *tag, const uint8_t *buf, ssize_t len)
 {
@@ -63,9 +89,13 @@ static void print_hex(const char *tag, const uint8_t *buf, ssize_t len)
 static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
                     const void *payload, size_t payload_len)
 {
+    pthread_mutex_lock(&tx_lock);
     size_t total_len = sizeof(struct ipc_hdr) + payload_len;
     uint8_t *buf = calloc(1, total_len);
-    if (!buf) return -1;
+    if (!buf) {
+        pthread_mutex_unlock(&tx_lock);
+        return -1;
+    }
 
     struct ipc_hdr *hdr = (struct ipc_hdr *)buf;
     hdr->len      = (uint16_t)total_len;
@@ -85,7 +115,28 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     else printf("[TX OK] %zd octets écrits\n", w);
     fflush(stdout);
     free(buf);
+    pthread_mutex_unlock(&tx_lock);
     return (w == (ssize_t)total_len) ? 0 : -1;
+}
+
+static void dial_number(const char *number)
+{
+    struct ril_call_outgoing_payload call_req;
+    memset(&call_req, 0, sizeof(call_req));
+
+    size_t nlen = strlen(number);
+    if (nlen > sizeof(call_req.number) - 1) nlen = sizeof(call_req.number) - 1;
+
+    call_req.type     = 0x01; /* IPC_CALL_TYPE_VOICE */
+    call_req.identity = 0x01; /* IPC_CALL_IDENTITY_DEFAULT */
+    call_req.num_len  = (uint8_t)nlen;
+    call_req.ton_npi  = (number[0] == '+') ? 0x91 : 0x81;
+    memcpy(call_req.number, number, nlen);
+
+    system("/usr/local/bin/voice-audio.sh speaker &");
+    if (send_ipc(0x02, 0x01, 0x01, &call_req, sizeof(call_req)) == 0) {
+        set_voice_state("DIALING", number);
+    }
 }
 
 static void configure_network(const struct shannon_ip_config_payload *cfg)
@@ -118,6 +169,7 @@ static void configure_network(const struct shannon_ip_config_payload *cfg)
         fprintf(f, "nameserver %s\n", dns1_str);
         if (cfg->dns2[0] != 0)
             fprintf(f, "nameserver %s\n", dns2_str);
+        fprintf(f, "nameserver 8.8.8.8\n");
         fprintf(f, "nameserver 1.1.1.1\n");
         fclose(f);
     }
@@ -144,19 +196,84 @@ static void *rx_thread_fn(void *arg)
                 struct ipc_hdr *h = (struct ipc_hdr *)rx_buf;
                 print_hex("[RX]", rx_buf, n);
 
+                /* Enregistrement réseau (08 05) */
                 if (h->main_cmd == 0x08 && h->sub_cmd == 0x05) {
                     net_registered = 1;
                 }
+
+                /* Configuration IP 4G (0D 09) */
                 if (h->main_cmd == 0x0D && h->sub_cmd == 0x09 &&
                     n >= (ssize_t)(sizeof(struct ipc_hdr) + sizeof(struct shannon_ip_config_payload))) {
                     struct shannon_ip_config_payload *ipcfg =
                         (struct shannon_ip_config_payload *)(rx_buf + sizeof(struct ipc_hdr));
                     configure_network(ipcfg);
                 }
+
+                /* Appel entrant (02 02) */
+                if (h->main_cmd == 0x02 && h->sub_cmd == 0x02) {
+                    set_voice_state("RINGING", "Appel_entrant");
+                }
+
+                /* État d'appel (02 05) */
+                if (h->main_cmd == 0x02 && h->sub_cmd == 0x05 && n >= 10) {
+                    uint8_t call_state = rx_buf[8];
+                    if (call_state == 0x02 || call_state == 0x03) {
+                        set_voice_state("ACTIVE", "En_cours");
+                    } else if (call_state == 0x01 || call_state == 0x05) {
+                        system("/usr/local/bin/voice-audio.sh off &");
+                        set_voice_state("IDLE", "");
+                    }
+                }
             }
         }
         if (fd_rfs >= 0 && (pfds[1].revents & POLLIN)) {
             read(fd_rfs, rfs_buf, sizeof(rfs_buf));
+        }
+    }
+    return NULL;
+}
+
+static void *fifo_thread_fn(void *arg)
+{
+    (void)arg;
+    chmod("/tmp", 01777);
+    unlink(FIFO_PATH);
+    mkfifo(FIFO_PATH, 0666);
+    chmod(FIFO_PATH, 0666);
+    set_voice_state("IDLE", "");
+
+    int fifo_fd = open(FIFO_PATH, O_RDWR);
+    if (fifo_fd < 0) {
+        perror("[VOICE] Erreur ouverture FIFO");
+        return NULL;
+    }
+
+    char cmd[128];
+    while (1) {
+        ssize_t n = read(fifo_fd, cmd, sizeof(cmd) - 1);
+        if (n > 0) {
+            cmd[n] = '\0';
+            char *nl = strpbrk(cmd, "\r\n");
+            if (nl) *nl = '\0';
+            if (strlen(cmd) == 0) continue;
+
+            printf("[VOICE CMD] '%s'\n", cmd);
+            fflush(stdout);
+
+            if (strncmp(cmd, "CALL ", 5) == 0) {
+                dial_number(cmd + 5);
+            } else if (strcmp(cmd, "ANSWER") == 0) {
+                system("/usr/local/bin/voice-audio.sh speaker &");
+                send_ipc(0x02, 0x04, 0x01, NULL, 0);
+            } else if (strcmp(cmd, "HANGUP") == 0) {
+                send_ipc(0x02, 0x03, 0x01, NULL, 0);
+                system("/usr/local/bin/voice-audio.sh off &");
+                set_voice_state("IDLE", "");
+            } else if (strcmp(cmd, "SPEAKER") == 0) {
+                system("/usr/local/bin/voice-audio.sh speaker &");
+            } else if (strcmp(cmd, "HANDSET") == 0) {
+                system("/usr/local/bin/voice-audio.sh handset &");
+            }
         }
     }
     return NULL;
@@ -173,21 +290,27 @@ int main(int argc, char **argv)
 
     fd_rfs = open("/dev/umts_rfs0", O_RDWR | O_NOCTTY | O_NONBLOCK);
 
-    pthread_t rx_tid;
+    pthread_t rx_tid, fifo_tid;
     pthread_create(&rx_tid, NULL, rx_thread_fn, NULL);
+    pthread_create(&fifo_tid, NULL, fifo_thread_fn, NULL);
 
-    printf("=== Connexion 4G Shannon 310 (APN: %s) ===\n", apn);
+    printf("=== Démon Unifié 4G + Voix Shannon 310 (APN: %s) ===\n", apn);
     printf("Attente initialisation modem (5s)...\n");
     fflush(stdout);
     sleep(5);
+
+    /* 0. Activer domaine CS+PS (0x03) une fois le modem prêt */
+    uint8_t domain = 0x03;
+    send_ipc(0x08, 0x0C, 0x03, &domain, 1);
+    usleep(300000);
 
     /* 1. Allumage radio exact libsec-ril : 09 00 <seq> 00 01 07 01 02 02 */
     uint8_t pwr_on[2] = { 0x02, 0x02 };
     send_ipc(0x01, 0x07, 0x01, pwr_on, sizeof(pwr_on));
 
-    printf("Attente accroche réseau Djezzy (max 6s)...\n");
+    printf("Attente accroche réseau Djezzy (max 8s)...\n");
     fflush(stdout);
-    for (int i = 0; i < 6 && !net_registered; i++) {
+    for (int i = 0; i < 8 && !net_registered; i++) {
         sleep(1);
     }
 
