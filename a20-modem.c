@@ -198,8 +198,8 @@ static void dial_number(const char *raw_number)
     system("/usr/local/bin/voice-audio.sh speaker &");
     usleep(100000);
 
-    /* SIPC5: 0x02 (CALL), 0x01 (OUTGOING), 0x02 (EXEC) ou 0x01 */
-    if (send_ipc(0x02, 0x01, 0x02, &call_req, sizeof(call_req)) == 0) {
+    /* SIPC5 Shannon 310 : cmd_type = 0x01 (EXEC) obligatoire pour groupe 0x02 */
+    if (send_ipc(0x02, 0x01, 0x01, &call_req, sizeof(call_req)) == 0) {
         set_voice_state("DIALING", clean);
     }
 }
@@ -239,7 +239,6 @@ static void configure_network(const struct shannon_ip_config_payload *cfg)
 
 static void extract_caller_id(const uint8_t *rx_buf, ssize_t n, char *out, size_t out_sz)
 {
-    /* Recherche d'une chaine ASCII numerique dans le payload IPC_CALL_INCOMING */
     size_t k = 0;
     for (ssize_t i = sizeof(struct ipc_hdr); i < n && k < out_sz - 1; i++) {
         uint8_t c = rx_buf[i];
@@ -296,7 +295,6 @@ static void *rx_thread_fn(void *arg)
                     extract_caller_id(rx_buf, n, caller, sizeof(caller));
                     in_call = 1;
                     set_voice_state("RINGING", caller);
-
                     wake_screen_and_launch_dialer();
                     system("/usr/local/bin/voice-audio.sh ring &");
                 }
@@ -361,9 +359,9 @@ static void *fifo_thread_fn(void *arg)
                 in_call = 1;
                 set_modem_audio_path(1);
                 system("/usr/local/bin/voice-audio.sh speaker &");
-                send_ipc(0x02, 0x04, 0x02, NULL, 0);
+                send_ipc(0x02, 0x04, 0x01, NULL, 0);
             } else if (strcmp(cmd, "HANGUP") == 0) {
-                send_ipc(0x02, 0x03, 0x02, NULL, 0);
+                send_ipc(0x02, 0x03, 0x01, NULL, 0);
                 system("/usr/local/bin/voice-audio.sh off &");
                 set_voice_state("IDLE", "");
                 if (in_call) {
