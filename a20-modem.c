@@ -228,14 +228,11 @@ static void *rx_thread_fn(void *arg)
                     configure_network(ipcfg);
                 }
 
-                /* Appel entrant (02 02) */
                 if (h->main_cmd == 0x02 && h->sub_cmd == 0x02) {
                     in_call = 1;
                     set_voice_state("RINGING", "Appel_entrant");
                 }
 
-                /* Etat d'appel (02 05) : rx_buf[10] = statut reel Shannon 310
-                 * 0x01 = DIALING, 0x02 = INCOMING, 0x03 = ALERTING, 0x04 = ACTIVE, 0x05 = RELEASED */
                 if (h->main_cmd == 0x02 && h->sub_cmd == 0x05 && n >= 11) {
                     uint8_t call_status = rx_buf[10];
                     if (call_status == 0x01 || call_status == 0x03) {
@@ -335,17 +332,13 @@ int main(int argc, char **argv)
     printf("Attente demarrage complet du modem (anti-EPERM)...\n");
     fflush(stdout);
 
-    uint8_t domain = 0x03;
+    uint8_t pwr_on[2] = { 0x02, 0x02 };
     for (int attempt = 0; attempt < 20; attempt++) {
-        if (send_ipc(0x08, 0x0C, 0x03, &domain, 1) == 0) {
+        if (send_ipc(0x01, 0x07, 0x01, pwr_on, sizeof(pwr_on)) == 0) {
             break;
         }
         sleep(1);
     }
-    usleep(300000);
-
-    uint8_t pwr_on[2] = { 0x02, 0x02 };
-    send_ipc(0x01, 0x07, 0x01, pwr_on, sizeof(pwr_on));
 
     printf("Attente accroche reseau Djezzy (max 8s)...\n");
     fflush(stdout);
