@@ -48,15 +48,17 @@ struct __attribute__((packed)) shannon_ip_config_payload {
     uint8_t dns2[4];     /* offset 18..21 */
 };
 
-/* Structure exacte IpcTxCallOriginate (libsec-ril.so SM-A205W) :
+/* Structure exacte désassemblée de IpcTxCallOriginate (libsec-ril.so SM-A205W) :
  * Header (7B) + Payload (92B) = 99 octets (0x63) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint8_t type;        /* +0 : 0x01 = Voice */
-    uint8_t identity;    /* +1 : 0x01 = Default */
-    uint8_t num_len;     /* +2 : Longueur du numéro (max 83) */
-    uint8_t prefix;      /* +3 : 0x11 = IPC_CALL_PREFIX_NONE, 0x21 = IPC_CALL_PREFIX_INTL ('+') */
-    char    number[83];  /* +4..86 : Numéro ASCII + padding zéros */
-    uint8_t extra[5];    /* +87..91 : CLIR / CUG / padding zéros (total payload = 92B) */
+    uint8_t clir;        /* +0 (sp+0x18) : 0x00 = Default CLIR */
+    uint8_t call_type;   /* +1 (sp+0x19) : 0x01 = Voice */
+    uint8_t num_len;     /* +2 (sp+0x1a) : Longueur du numéro (max 83) */
+    uint8_t prefix;      /* +3 (sp+0x1b) : 0x11 = IPC_CALL_PREFIX_NONE, 0x21 = IPC_CALL_PREFIX_INTL ('+') */
+    char    number[83];  /* +4..86 (sp+0x1c..0x6e) : Numéro ASCII + padding zéros */
+    uint8_t cug[3];      /* +87..89 (sp+0x6f..0x71) : 0x00 */
+    uint8_t emergency;   /* +90 (sp+0x72) : 0x00 = appel normal */
+    uint8_t pad;         /* +91 (sp+0x73) : 0x00 (total payload = 92B) */
 };
 
 static int fd_ipc = -1;
@@ -149,11 +151,12 @@ static void dial_number(const char *number)
     size_t nlen = strlen(number);
     if (nlen > sizeof(call_req.number)) nlen = sizeof(call_req.number);
 
-    call_req.type     = 0x01; /* IPC_CALL_TYPE_VOICE */
-    call_req.identity = 0x01; /* IPC_CALL_IDENTITY_DEFAULT */
-    call_req.num_len  = (uint8_t)nlen;
-    call_req.prefix   = (number[0] == '+') ? 0x21 : 0x11; /* Constantes exactes libsec-ril */
-    memcpy(call_req.number, number, nlen);
+    call_req.clir      = 0x00; /* Default CLIR (+0) */
+    call_req.call_type = 0x01; /* IPC_CALL_TYPE_VOICE (+1) */
+    call_req.num_len   = (uint8_t)nlen; /* (+2) */
+    call_req.prefix    = (number[0] == '+') ? 0x21 : 0x11; /* (+3) */
+    memcpy(call_req.number, number, nlen); /* (+4..86) */
+    call_req.emergency = 0x00; /* (+90) */
 
     system("/usr/local/bin/voice-audio.sh speaker &");
     if (send_ipc(0x02, 0x01, 0x01, &call_req, sizeof(call_req)) == 0) {
@@ -321,13 +324,17 @@ int main(int argc, char **argv)
     pthread_create(&fifo_tid, NULL, fifo_thread_fn, NULL);
 
     printf("=== Démon Unifié 4G + Voix Shannon 310 (APN: %s) ===\n", apn);
-    printf("Attente initialisation modem (5s)...\n");
+    printf("Attente démarrage complet du modem (anti-EPERM)...\n");
     fflush(stdout);
-    sleep(5);
 
-    /* 0. Activer domaine CS+PS (0x03) une fois le modem prêt */
+    /* Boucle anti-EPERM : attend que le CP accepte le domaine CS+PS (08 0C) */
     uint8_t domain = 0x03;
-    send_ipc(0x08, 0x0C, 0x03, &domain, 1);
+    for (int attempt = 0; attempt < 20; attempt++) {
+        if (send_ipc(0x08, 0x0C, 0x03, &domain, 1) == 0) {
+            break;
+        }
+        sleep(1);
+    }
     usleep(300000);
 
     /* 1. Allumage radio exact libsec-ril : 09 00 <seq> 00 01 07 01 02 02 */
