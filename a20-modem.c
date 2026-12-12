@@ -48,19 +48,23 @@ struct __attribute__((packed)) shannon_ip_config_payload {
     uint8_t dns2[4];     /* offset 18..21 */
 };
 
-/* Structure IPC_CALL_OUTGOING (0x02, 0x01) - 90 octets de payload (total = 97) */
+/* Structure exacte IpcTxCallOriginate (libsec-ril.so SM-A205W) :
+ * Header (7B) + Payload (92B) = 99 octets (0x63) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint8_t type;        /* 0x01 = Voice */
-    uint8_t identity;    /* 0x01 = Default */
-    uint8_t num_len;     /* Longueur numéro */
-    uint8_t ton_npi;     /* 0x81 national, 0x91 international (+) */
-    char    number[86];  /* Numéro ASCII + padding zéros */
+    uint8_t type;        /* +0 : 0x01 = Voice */
+    uint8_t identity;    /* +1 : 0x01 = Default */
+    uint8_t num_len;     /* +2 : Longueur du numéro (max 83) */
+    uint8_t prefix;      /* +3 : 0x11 = IPC_CALL_PREFIX_NONE, 0x21 = IPC_CALL_PREFIX_INTL ('+') */
+    char    number[83];  /* +4..86 : Numéro ASCII + padding zéros */
+    uint8_t extra[5];    /* +87..91 : CLIR / CUG / padding zéros (total payload = 92B) */
 };
 
 static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
 static volatile int net_registered = 0;
+static volatile int restore_4g_pending = 0;
+static char saved_apn[128] = "djezzy.internet";
 static pthread_mutex_t tx_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void set_voice_state(const char *st, const char *num)
@@ -119,18 +123,36 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     return (w == (ssize_t)total_len) ? 0 : -1;
 }
 
+static void activate_pdp_session(const char *apn)
+{
+    struct ril_define_pdp_payload def_pdp;
+    memset(&def_pdp, 0, sizeof(def_pdp));
+    def_pdp.enable   = 1;
+    def_pdp.cid      = 1;
+    def_pdp.pdp_type = 0x02;
+    strncpy(def_pdp.apn, apn, sizeof(def_pdp.apn) - 1);
+    send_ipc(0x0D, 0x01, 0x03, &def_pdp, sizeof(def_pdp));
+    sleep(1);
+
+    struct ril_pdp_context_payload act_pdp;
+    memset(&act_pdp, 0, sizeof(act_pdp));
+    act_pdp.enable = 1;
+    act_pdp.cid    = 1;
+    send_ipc(0x0D, 0x04, 0x03, &act_pdp, sizeof(act_pdp));
+}
+
 static void dial_number(const char *number)
 {
     struct ril_call_outgoing_payload call_req;
     memset(&call_req, 0, sizeof(call_req));
 
     size_t nlen = strlen(number);
-    if (nlen > sizeof(call_req.number) - 1) nlen = sizeof(call_req.number) - 1;
+    if (nlen > sizeof(call_req.number)) nlen = sizeof(call_req.number);
 
     call_req.type     = 0x01; /* IPC_CALL_TYPE_VOICE */
     call_req.identity = 0x01; /* IPC_CALL_IDENTITY_DEFAULT */
     call_req.num_len  = (uint8_t)nlen;
-    call_req.ton_npi  = (number[0] == '+') ? 0x91 : 0x81;
+    call_req.prefix   = (number[0] == '+') ? 0x21 : 0x11; /* Constantes exactes libsec-ril */
     memcpy(call_req.number, number, nlen);
 
     system("/usr/local/bin/voice-audio.sh speaker &");
@@ -222,6 +244,7 @@ static void *rx_thread_fn(void *arg)
                     } else if (call_state == 0x01 || call_state == 0x05) {
                         system("/usr/local/bin/voice-audio.sh off &");
                         set_voice_state("IDLE", "");
+                        restore_4g_pending = 1;
                     }
                 }
             }
@@ -269,6 +292,7 @@ static void *fifo_thread_fn(void *arg)
                 send_ipc(0x02, 0x03, 0x01, NULL, 0);
                 system("/usr/local/bin/voice-audio.sh off &");
                 set_voice_state("IDLE", "");
+                restore_4g_pending = 1;
             } else if (strcmp(cmd, "SPEAKER") == 0) {
                 system("/usr/local/bin/voice-audio.sh speaker &");
             } else if (strcmp(cmd, "HANDSET") == 0) {
@@ -282,6 +306,8 @@ static void *fifo_thread_fn(void *arg)
 int main(int argc, char **argv)
 {
     const char *apn = (argc > 1) ? argv[1] : "djezzy.internet";
+    strncpy(saved_apn, apn, sizeof(saved_apn) - 1);
+
     fd_ipc = open("/dev/umts_ipc0", O_RDWR | O_NOCTTY);
     if (fd_ipc < 0) {
         perror("Erreur ouverture /dev/umts_ipc0");
@@ -314,25 +340,19 @@ int main(int argc, char **argv)
         sleep(1);
     }
 
-    /* 2. DEFINE_PDP_CONTEXT exact libsec-ril (148 octets) */
-    struct ril_define_pdp_payload def_pdp;
-    memset(&def_pdp, 0, sizeof(def_pdp));
-    def_pdp.enable   = 1;
-    def_pdp.cid      = 1;
-    def_pdp.pdp_type = 0x02;
-    strncpy(def_pdp.apn, apn, sizeof(def_pdp.apn) - 1);
-    send_ipc(0x0D, 0x01, 0x03, &def_pdp, sizeof(def_pdp));
-    sleep(1);
+    /* 2. Activation session 4G initiale */
+    activate_pdp_session(saved_apn);
 
-    /* 3. PDP_CONTEXT exact libsec-ril (112 octets) */
-    struct ril_pdp_context_payload act_pdp;
-    memset(&act_pdp, 0, sizeof(act_pdp));
-    act_pdp.enable = 1;
-    act_pdp.cid    = 1;
-    send_ipc(0x0D, 0x04, 0x03, &act_pdp, sizeof(act_pdp));
-
+    /* 3. Boucle de surveillance et relance automatique 4G après appel CSFB */
     while (1) {
-        sleep(10);
+        sleep(2);
+        if (restore_4g_pending) {
+            restore_4g_pending = 0;
+            printf("[4G] Fin d'appel détectée -> Attente retour LTE (3s) et relance PDP...\n");
+            fflush(stdout);
+            sleep(3);
+            activate_pdp_session(saved_apn);
+        }
     }
 
     return 0;
