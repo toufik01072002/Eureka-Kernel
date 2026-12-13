@@ -45,14 +45,17 @@ struct __attribute__((packed)) shannon_ip_config_payload {
     uint8_t dns2[4];
 };
 
-/* Structure exacte IpcTxCallOriginate (92 octets payload + 7 hdr = 99 / 0x63) */
+/* Structure exacte IpcTxCallOriginate extraite de libsec-ril.so (0x2e4548):
+ * Payload = 99 octets (0x63) + 7 octets hdr SIPC5 = 106 octets (0x6A) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint16_t call_type;  /* [sp+0x17] = 0x0001 -> 0x01 (Voix), 0x00 (CS) en little-endian */
-    uint8_t  clir;       /* [sp+0x19] = 0x00 (defaut reseau) */
-    uint8_t  num_len;    /* [sp+0x1a] = longueur numero */
-    uint8_t  prefix;     /* [sp+0x1b] = 0x11 si '+', sinon 0x21 */
+    uint8_t  pad[7];     /* [sp+0x10..0x16] = 0x00 (7 octets alignement natif RIL) */
+    uint16_t call_type;  /* [sp+0x17..0x18] = 0x0100 -> 00 01 (CallType::VOICE) */
+    uint8_t  clir;       /* [sp+0x19]       = 0x00 (defaut reseau) */
+    uint8_t  num_len;    /* [sp+0x1a]       = longueur numero */
+    uint8_t  prefix;     /* [sp+0x1b]       = 0x11 si '+', sinon 0x21 */
     char     number[86]; /* [sp+0x1c..0x71] = numero ASCII */
-    uint8_t  emergency;  /* [sp+0x72] = 0x00 */
+    uint8_t  reserved;   /* [sp+0x72]       = 0x00 */
+    uint8_t  param4;     /* [sp+0x73]       = 0x00 */
 };
 
 static int fd_ipc = -1;
@@ -141,13 +144,13 @@ static void init_sim_and_baseband(void)
     printf("[SIM] Initialisation SIM & RIL Shannon 310...\n");
     fflush(stdout);
 
-    send_ipc(0x0A, 0x01, 0x02, NULL, 0); /* IPC_MISC_ME_VERSION GET */
+    send_ipc(0x0A, 0x01, 0x02, NULL, 0);        /* IPC_MISC_ME_VERSION GET */
     usleep(150000);
-    send_ipc(0x05, 0x01, 0x02, NULL, 0); /* IPC_SEC_SIM_STATUS GET */
+    send_ipc(0x05, 0x01, 0x02, NULL, 0);        /* IPC_SEC_SIM_STATUS GET */
     usleep(150000);
-    send_ipc(0x05, 0x05, 0x02, &lock_type, 1); /* IPC_SEC_LOCK_INFOMATION GET */
+    send_ipc(0x05, 0x05, 0x02, &lock_type, 1);  /* IPC_SEC_LOCK_INFOMATION GET */
     usleep(150000);
-    send_ipc(0x0A, 0x02, 0x02, NULL, 0); /* IPC_MISC_ME_IMSI GET */
+    send_ipc(0x0A, 0x02, 0x02, NULL, 0);        /* IPC_MISC_ME_IMSI GET */
     usleep(250000);
 }
 
@@ -222,14 +225,15 @@ static void dial_number(const char *raw_number)
     active_number[sizeof(active_number) - 1] = '\0';
 
     struct ril_call_outgoing_payload call_req;
-    memset(&call_req, 0, sizeof(call_req)); /* 92 octets exacts */
+    memset(&call_req, 0, sizeof(call_req)); /* 99 octets exacts (0x63) */
 
-    call_req.call_type = 0x0001; /* 0x01 (Voix), 0x00 (CS) en little-endian */
+    call_req.call_type = 0x0100; /* 00 01 en little-endian (CallType::VOICE) */
     call_req.clir      = 0x00;
     call_req.num_len   = (uint8_t)j;
     call_req.prefix    = (clean[0] == '+') ? 0x11 : 0x21;
     memcpy(call_req.number, clean, j);
-    call_req.emergency = 0x00;
+    call_req.reserved  = 0x00;
+    call_req.param4    = 0x00;
 
     in_call = 1;
     set_modem_audio_path(1);
@@ -481,11 +485,12 @@ int main(int argc, char **argv)
     }
 
     sleep(1);
-    /* 1. Initialisation SIM & IMSI (requis par Shannon 310 pour la voix CS) */
+    /* 1. Initialisation SIM & IMSI */
     init_sim_and_baseband();
 
-    /* 2. Domaine CS+PS combine (0x03) et mode reseau Auto LTE/3G/2G (0x00) */
-    set_network_mode(0x00);
+    /* 2. Domaine CS+PS combine (0x03) sans reset mode_sel */
+    uint8_t svc_domain = 0x03;
+    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
 
     for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
