@@ -60,6 +60,7 @@ static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
 static uint16_t current_call_type = 0x0001;
 static volatile int net_registered = 0;
+static volatile int cs_registered = 0;
 static volatile int pdp_connected = 0;
 static volatile int restore_4g_pending = 0;
 static volatile int in_call = 0;
@@ -136,14 +137,15 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     return (w == (ssize_t)total_len) ? 0 : -1;
 }
 
-static void disable_ims_force_csfb(void)
+static void set_preferred_net_type(uint8_t pref_type)
 {
-    /* IpcTxImsReqSetRegState (libsec-ril.so 0x31ed78): 13 octets total (7 hdr + 6 payload)
-     * 0x27 / 0x01 / 0x03 avec ImsRegStatus=0 -> force l'enregistrement vocal CS / CSFB */
-    uint8_t ims_off[6] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
-    printf("[IMS] Desactivation VoLTE/IMS (0x27/0x01/0x03) -> Activation CSFB...\n");
+    /* IpcTxNetSetPreferredNetType (libsec-ril.so 0x305874): 0x08 / 0x0A / 0x03 (8 octets total) */
+    uint8_t svc_domain = 0x03; /* CS + PS */
+    printf("[NET] Envoi IpcTxNetSetServiceDomain (0x03) + IpcTxNetSetPreferredNetType (0x%02X)...\n", pref_type);
     fflush(stdout);
-    send_ipc(0x27, 0x01, 0x03, ims_off, sizeof(ims_off));
+    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
+    usleep(200000);
+    send_ipc(0x08, 0x0A, 0x03, &pref_type, 1);
 }
 
 static void set_modem_audio_path(int speaker)
@@ -292,8 +294,13 @@ static void *rx_thread_fn(void *arg)
 
                 /* Notification enregistrement CS/PS (0x08 / 0x07) */
                 if (h->main_cmd == 0x08 && h->sub_cmd == 0x07 && n >= 12) {
-                    printf("[NET REG] dom=0x%02X status=0x%02X attach=0x%02X\n",
-                           rx_buf[7], rx_buf[8], rx_buf[11]);
+                    uint8_t dom = rx_buf[7];
+                    uint8_t st  = rx_buf[8];
+                    if (dom == 0x01 && (st == 0x01 || st == 0x02 || st == 0x05)) {
+                        cs_registered = 1;
+                    }
+                    printf("[NET REG] dom=0x%02X status=0x%02X attach=0x%02X (CS=%d)\n",
+                           dom, st, rx_buf[11], cs_registered);
                     fflush(stdout);
                 }
 
@@ -409,10 +416,11 @@ static void *fifo_thread_fn(void *arg)
                 system("/usr/local/bin/voice-audio.sh handset &");
             } else if (strncmp(cmd, "CALLTYPE ", 9) == 0) {
                 current_call_type = (uint16_t)strtol(cmd + 9, NULL, 0);
-                printf("[CALL] call_type mis a jour = 0x%04X\n", current_call_type);
+                printf("[CALL] call_type = 0x%04X\n", current_call_type);
                 fflush(stdout);
-            } else if (strcmp(cmd, "IMSOFF") == 0) {
-                disable_ims_force_csfb();
+            } else if (strncmp(cmd, "PREFNET ", 8) == 0) {
+                uint8_t p = (uint8_t)strtol(cmd + 8, NULL, 0);
+                set_preferred_net_type(p);
             } else if (strcmp(cmd, "PDP") == 0) {
                 activate_pdp_session(saved_apn);
             }
@@ -449,13 +457,8 @@ int main(int argc, char **argv)
     }
 
     sleep(2);
-    /* Domaine combine CS+PS (0x03) */
-    uint8_t svc_domain = 0x03;
-    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
-    usleep(300000);
-
-    /* Desactivation explicite VoLTE/IMS (0x27/0x01/0x03 = 0x00) pour forcer le CSFB */
-    disable_ims_force_csfb();
+    /* Domaine combine CS+PS (0x03) + IpcTxNetSetPreferredNetType (0x08/0x0A/0x03 = 0x09 LTE/WCDMA/GSM) */
+    set_preferred_net_type(0x09);
 
     for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
