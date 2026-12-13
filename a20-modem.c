@@ -13,6 +13,7 @@
 
 #define FIFO_PATH   "/tmp/voice.fifo"
 #define STATE_PATH  "/tmp/voice_state"
+#define LOG_PATH    "/var/log/modem.log"
 
 struct __attribute__((packed)) ipc_hdr {
     uint16_t len;
@@ -198,7 +199,7 @@ static void dial_number(const char *raw_number)
     system("/usr/local/bin/voice-audio.sh speaker &");
     usleep(100000);
 
-    /* SIPC5 Shannon 310 : cmd_type = 0x01 (EXEC) obligatoire pour groupe 0x02 */
+    /* SIPC5: cmd_type = 0x01 (EXEC) valide par le modem Shannon 310 */
     if (send_ipc(0x02, 0x01, 0x01, &call_req, sizeof(call_req)) == 0) {
         set_voice_state("DIALING", clean);
     }
@@ -254,6 +255,16 @@ static void extract_caller_id(const uint8_t *rx_buf, ssize_t n, char *out, size_
     if (k < 3) strncpy(out, "Appel_entrant", out_sz - 1);
 }
 
+static void trigger_incoming_ui(const uint8_t *rx_buf, ssize_t n)
+{
+    char caller[32];
+    extract_caller_id(rx_buf, n, caller, sizeof(caller));
+    in_call = 1;
+    set_voice_state("RINGING", caller);
+    wake_screen_and_launch_dialer();
+    system("/usr/local/bin/voice-audio.sh ring &");
+}
+
 static void *rx_thread_fn(void *arg)
 {
     (void)arg;
@@ -276,6 +287,7 @@ static void *rx_thread_fn(void *arg)
                 /* Notification reseau (0x08 / 0x05) */
                 if (h->main_cmd == 0x08 && h->sub_cmd == 0x05) {
                     net_registered = 1;
+                    /* Act 0x07 = LTE, 0x09 = LTE_CA */
                     if (n >= 10 && (rx_buf[7] == 0x07 || rx_buf[7] == 0x09 || rx_buf[8] == 0x07)) {
                         lte_ready = 1;
                     }
@@ -289,14 +301,9 @@ static void *rx_thread_fn(void *arg)
                     configure_network(ipcfg);
                 }
 
-                /* Appel entrant (0x02 / 0x02) */
+                /* Appel entrant direct (0x02 / 0x02) */
                 if (h->main_cmd == 0x02 && h->sub_cmd == 0x02) {
-                    char caller[32];
-                    extract_caller_id(rx_buf, n, caller, sizeof(caller));
-                    in_call = 1;
-                    set_voice_state("RINGING", caller);
-                    wake_screen_and_launch_dialer();
-                    system("/usr/local/bin/voice-audio.sh ring &");
+                    trigger_incoming_ui(rx_buf, n);
                 }
 
                 /* Etat d'appel (0x02 / 0x05) */
@@ -305,6 +312,9 @@ static void *rx_thread_fn(void *arg)
                     if (call_status == 0x01 || call_status == 0x03) {
                         in_call = 1;
                         set_voice_state("DIALING", "Sonnerie");
+                    } else if (call_status == 0x02) {
+                        /* Appel entrant signale via IPC_CALL_STATUS (0x02) */
+                        trigger_incoming_ui(rx_buf, n);
                     } else if (call_status == 0x04) {
                         in_call = 1;
                         set_modem_audio_path(1);
@@ -385,6 +395,12 @@ int main(int argc, char **argv)
 {
     const char *apn = (argc > 1) ? argv[1] : "djezzy.internet";
     strncpy(saved_apn, apn, sizeof(saved_apn) - 1);
+
+    /* Redirection optionnelle vers /var/log/modem.log si lance sans redirection */
+    if (isatty(STDOUT_FILENO)) {
+        freopen(LOG_PATH, "a", stdout);
+        freopen(LOG_PATH, "a", stderr);
+    }
 
     fd_ipc = open("/dev/umts_ipc0", O_RDWR | O_NOCTTY);
     if (fd_ipc < 0) {
