@@ -45,22 +45,20 @@ struct __attribute__((packed)) shannon_ip_config_payload {
     uint8_t dns2[4];
 };
 
-/* Structure exacte IpcTxCallOriginate extraite de libsec-ril.so (0x2e4548):
- * Payload = 99 octets (0x63) + 7 octets hdr SIPC5 = 106 octets (0x6A) */
+/* Structure exacte IpcTxCallOriginate: 92 octets payload + 7 hdr = 99 octets (0x63) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint8_t  pad[7];     /* [sp+0x10..0x16] = 0x00 (7 octets alignement natif RIL) */
-    uint16_t call_type;  /* [sp+0x17..0x18] = 0x0100 -> 00 01 (CallType::VOICE) */
-    uint8_t  clir;       /* [sp+0x19]       = 0x00 (defaut reseau) */
-    uint8_t  num_len;    /* [sp+0x1a]       = longueur numero */
-    uint8_t  prefix;     /* [sp+0x1b]       = 0x11 si '+', sinon 0x21 */
-    char     number[86]; /* [sp+0x1c..0x71] = numero ASCII */
-    uint8_t  reserved;   /* [sp+0x72]       = 0x00 */
-    uint8_t  param4;     /* [sp+0x73]       = 0x00 */
+    uint16_t call_type;  /* defaut 0x0001 (01 00 = Voix CS), modifiable via CALLTYPE */
+    uint8_t  clir;       /* 0x00 = defaut reseau */
+    uint8_t  num_len;    /* longueur numero */
+    uint8_t  prefix;     /* 0x11 si '+', sinon 0x21 */
+    char     number[86]; /* numero ASCII */
+    uint8_t  emergency;  /* 0x00 */
 };
 
 static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
+static uint16_t current_call_type = 0x0001;
 static volatile int net_registered = 0;
 static volatile int pdp_connected = 0;
 static volatile int restore_4g_pending = 0;
@@ -138,43 +136,6 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     return (w == (ssize_t)total_len) ? 0 : -1;
 }
 
-static void init_sim_and_baseband(void)
-{
-    uint8_t lock_type = 0x01; /* PIN1 */
-    printf("[SIM] Initialisation SIM & RIL Shannon 310...\n");
-    fflush(stdout);
-
-    send_ipc(0x0A, 0x01, 0x02, NULL, 0);        /* IPC_MISC_ME_VERSION GET */
-    usleep(150000);
-    send_ipc(0x05, 0x01, 0x02, NULL, 0);        /* IPC_SEC_SIM_STATUS GET */
-    usleep(150000);
-    send_ipc(0x05, 0x05, 0x02, &lock_type, 1);  /* IPC_SEC_LOCK_INFOMATION GET */
-    usleep(150000);
-    send_ipc(0x0A, 0x02, 0x02, NULL, 0);        /* IPC_MISC_ME_IMSI GET */
-    usleep(250000);
-}
-
-static void query_network_status(void)
-{
-    send_ipc(0x08, 0x09, 0x02, NULL, 0); /* GET mode_sel */
-    usleep(150000);
-    send_ipc(0x08, 0x05, 0x02, NULL, 0); /* GET serving_network */
-    usleep(150000);
-    send_ipc(0x08, 0x08, 0x02, NULL, 0); /* GET service_domain */
-}
-
-static void set_network_mode(uint8_t mode)
-{
-    uint8_t svc_domain = 0x03; /* CS + PS */
-    printf("[NET] Configuration domaine CS+PS (0x03) et mode reseau = 0x%02X...\n", mode);
-    fflush(stdout);
-    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
-    usleep(250000);
-    send_ipc(0x08, 0x09, 0x03, &mode, 1);
-    sleep(2);
-    query_network_status();
-}
-
 static void set_modem_audio_path(int speaker)
 {
     uint8_t path = speaker ? 0x02 : 0x01;
@@ -225,15 +186,14 @@ static void dial_number(const char *raw_number)
     active_number[sizeof(active_number) - 1] = '\0';
 
     struct ril_call_outgoing_payload call_req;
-    memset(&call_req, 0, sizeof(call_req)); /* 99 octets exacts (0x63) */
+    memset(&call_req, 0, sizeof(call_req)); /* 92 octets payload -> 99 (0x63) total */
 
-    call_req.call_type = 0x0100; /* 00 01 en little-endian (CallType::VOICE) */
+    call_req.call_type = current_call_type;
     call_req.clir      = 0x00;
     call_req.num_len   = (uint8_t)j;
     call_req.prefix    = (clean[0] == '+') ? 0x11 : 0x21;
     memcpy(call_req.number, clean, j);
-    call_req.reserved  = 0x00;
-    call_req.param4    = 0x00;
+    call_req.emergency = 0x00;
 
     in_call = 1;
     set_modem_audio_path(1);
@@ -313,29 +273,10 @@ static void *rx_thread_fn(void *arg)
                 struct ipc_hdr *h = (struct ipc_hdr *)rx_buf;
                 print_hex("[RX]", rx_buf, n);
 
-                /* Notification SIM (0x05 / 0x01) */
-                if (h->main_cmd == 0x05 && h->sub_cmd == 0x01 && n >= 9) {
-                    printf("[SIM STATUS] state=0x%02X lock=0x%02X\n", rx_buf[7], rx_buf[8]);
-                    fflush(stdout);
-                }
-
-                /* Notification IMSI (0x0A / 0x02) */
-                if (h->main_cmd == 0x0A && h->sub_cmd == 0x02 && n >= 8) {
-                    printf("[SIM IMSI] len=%u\n", rx_buf[7]);
-                    fflush(stdout);
-                }
-
                 /* Notification reseau (0x08 / 0x05) */
                 if (h->main_cmd == 0x08 && h->sub_cmd == 0x05 && n >= 10) {
                     net_registered = 1;
-                    printf("[NET SERVING] act=0x%02X b8=0x%02X reg=0x%02X\n",
-                           rx_buf[7], rx_buf[8], rx_buf[9]);
-                    fflush(stdout);
-                }
-
-                /* Mode reseau actif (0x08 / 0x09) */
-                if (h->main_cmd == 0x08 && h->sub_cmd == 0x09 && n >= 8) {
-                    printf("[NET MODE] mode_sel=0x%02X\n", rx_buf[7]);
+                    printf("[NET SERVING] act=0x%02X reg=0x%02X\n", rx_buf[7], rx_buf[9]);
                     fflush(stdout);
                 }
 
@@ -449,11 +390,10 @@ static void *fifo_thread_fn(void *arg)
             } else if (strcmp(cmd, "HANDSET") == 0) {
                 set_modem_audio_path(0);
                 system("/usr/local/bin/voice-audio.sh handset &");
-            } else if (strncmp(cmd, "NETMODE ", 8) == 0) {
-                uint8_t m = (uint8_t)strtol(cmd + 8, NULL, 0);
-                set_network_mode(m);
-            } else if (strcmp(cmd, "NETSTAT") == 0) {
-                query_network_status();
+            } else if (strncmp(cmd, "CALLTYPE ", 9) == 0) {
+                current_call_type = (uint16_t)strtol(cmd + 9, NULL, 0);
+                printf("[CALL] call_type mis a jour = 0x%04X\n", current_call_type);
+                fflush(stdout);
             } else if (strcmp(cmd, "PDP") == 0) {
                 activate_pdp_session(saved_apn);
             }
@@ -478,17 +418,19 @@ int main(int argc, char **argv)
     pthread_create(&rx_tid, NULL, rx_thread_fn, NULL);
     pthread_create(&fifo_tid, NULL, fifo_thread_fn, NULL);
 
+    /* Cycle radio propre (Avion OFF -> ON) pour reinitialiser l'attachement Djezzy */
+    uint8_t pwr_off[2] = { 0x01, 0x00 };
+    send_ipc(0x01, 0x07, 0x01, pwr_off, sizeof(pwr_off));
+    sleep(2);
+
     uint8_t pwr_on[2] = { 0x02, 0x02 };
     for (int attempt = 0; attempt < 20; attempt++) {
         if (send_ipc(0x01, 0x07, 0x01, pwr_on, sizeof(pwr_on)) == 0) break;
         sleep(1);
     }
 
-    sleep(1);
-    /* 1. Initialisation SIM & IMSI */
-    init_sim_and_baseband();
-
-    /* 2. Domaine CS+PS combine (0x03) sans reset mode_sel */
+    sleep(2);
+    /* Domaine combine CS+PS (0x03) */
     uint8_t svc_domain = 0x03;
     send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
 
