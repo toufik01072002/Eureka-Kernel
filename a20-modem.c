@@ -55,12 +55,6 @@ struct __attribute__((packed)) ril_call_outgoing_payload {
     uint8_t  emergency;  /* [sp+0x72] = 0x00 */
 };
 
-struct __attribute__((packed)) ipc_net_plmn_sel_set {
-    uint8_t mode;    /* 0x02 = Auto */
-    char    plmn[6]; /* 0x00 en mode Auto */
-    uint8_t act;     /* 0xFF = Auto */
-};
-
 static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
@@ -141,6 +135,31 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     free(buf);
     pthread_mutex_unlock(&tx_lock);
     return (w == (ssize_t)total_len) ? 0 : -1;
+}
+
+static void query_network_status(void)
+{
+    uint8_t dom_cs = 0x01;
+    uint8_t dom_ps = 0x02;
+    send_ipc(0x08, 0x09, 0x02, NULL, 0); /* GET mode_sel */
+    usleep(150000);
+    send_ipc(0x08, 0x05, 0x02, NULL, 0); /* GET serving_network */
+    usleep(150000);
+    send_ipc(0x08, 0x07, 0x02, &dom_cs, 1); /* GET CS reg */
+    usleep(150000);
+    send_ipc(0x08, 0x07, 0x02, &dom_ps, 1); /* GET PS reg */
+}
+
+static void set_network_mode(uint8_t mode)
+{
+    uint8_t svc_domain = 0x03; /* CS + PS */
+    printf("[NET] Configuration domaine CS+PS (0x03) et mode reseau = 0x%02X...\n", mode);
+    fflush(stdout);
+    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
+    usleep(250000);
+    send_ipc(0x08, 0x09, 0x03, &mode, 1);
+    sleep(3);
+    query_network_status();
 }
 
 static void set_modem_audio_path(int speaker)
@@ -419,6 +438,13 @@ static void *fifo_thread_fn(void *arg)
             } else if (strcmp(cmd, "HANDSET") == 0) {
                 set_modem_audio_path(0);
                 system("/usr/local/bin/voice-audio.sh handset &");
+            } else if (strncmp(cmd, "NETMODE ", 8) == 0) {
+                uint8_t m = (uint8_t)strtol(cmd + 8, NULL, 0);
+                set_network_mode(m);
+            } else if (strcmp(cmd, "NETSTAT") == 0) {
+                query_network_status();
+            } else if (strcmp(cmd, "PDP") == 0) {
+                activate_pdp_session(saved_apn);
             }
         }
     }
@@ -447,32 +473,17 @@ int main(int argc, char **argv)
         sleep(1);
     }
 
+    sleep(2);
+    /* Activation domaine CS+PS combine (0x03) et mode reseau Auto (0x01) */
+    set_network_mode(0x01);
+
+    /* Attente enregistrement CS ou reseau avant PDP */
+    for (int i = 0; i < 8 && !cs_registered && !net_registered; i++) {
+        sleep(1);
+    }
+    query_network_status();
     sleep(1);
-    /* 1. Activation domaine CS+PS combine (IpcTxNetSetServiceDomain: 0x08/0x08/0x03 = 0x03) */
-    uint8_t svc_domain = 0x03;
-    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
-    usleep(300000);
 
-    /* 2. Lecture mode reseau actuel (GET 0x08/0x09/0x02) puis forçage Auto CS+PS (0x01) */
-    send_ipc(0x08, 0x09, 0x02, NULL, 0);
-    usleep(300000);
-    uint8_t net_mode = 0x01; /* 0x01 = Auto GSM/WCDMA/LTE sur Shannon 310 */
-    send_ipc(0x08, 0x09, 0x03, &net_mode, 1);
-    usleep(300000);
-
-    /* 3. Selection PLMN Automatique CS+PS (IPC_NET_PLMN_SEL: 0x08/0x01/0x03 SET) */
-    struct ipc_net_plmn_sel_set plmn_auto;
-    memset(&plmn_auto, 0, sizeof(plmn_auto));
-    plmn_auto.mode = 0x02;
-    plmn_auto.act  = 0xFF;
-    send_ipc(0x08, 0x01, 0x03, &plmn_auto, sizeof(plmn_auto));
-    usleep(300000);
-
-    /* 4. Interrogation explicite enregistrement CS (0x08/0x07/0x02) */
-    uint8_t reg_domain_cs = 0x01;
-    send_ipc(0x08, 0x07, 0x02, &reg_domain_cs, 1);
-
-    for (int i = 0; i < 8 && !net_registered && !cs_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
 
     while (1) {
