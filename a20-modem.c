@@ -47,7 +47,7 @@ struct __attribute__((packed)) shannon_ip_config_payload {
 
 /* Structure exacte IpcTxCallOriginate: 92 octets payload + 7 hdr = 99 octets (0x63) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint16_t call_type;  /* defaut 0x0001 (01 00 = Voix CS), modifiable via CALLTYPE */
+    uint16_t call_type;  /* 0x0001 (01 00 = Voix CS) */
     uint8_t  clir;       /* 0x00 = defaut reseau */
     uint8_t  num_len;    /* longueur numero */
     uint8_t  prefix;     /* 0x11 si '+', sinon 0x21 */
@@ -134,6 +134,16 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     free(buf);
     pthread_mutex_unlock(&tx_lock);
     return (w == (ssize_t)total_len) ? 0 : -1;
+}
+
+static void disable_ims_force_csfb(void)
+{
+    /* IpcTxImsReqSetRegState (libsec-ril.so 0x31ed78): 13 octets total (7 hdr + 6 payload)
+     * 0x27 / 0x01 / 0x03 avec ImsRegStatus=0 -> force l'enregistrement vocal CS / CSFB */
+    uint8_t ims_off[6] = { 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
+    printf("[IMS] Desactivation VoLTE/IMS (0x27/0x01/0x03) -> Activation CSFB...\n");
+    fflush(stdout);
+    send_ipc(0x27, 0x01, 0x03, ims_off, sizeof(ims_off));
 }
 
 static void set_modem_audio_path(int speaker)
@@ -280,6 +290,13 @@ static void *rx_thread_fn(void *arg)
                     fflush(stdout);
                 }
 
+                /* Notification enregistrement CS/PS (0x08 / 0x07) */
+                if (h->main_cmd == 0x08 && h->sub_cmd == 0x07 && n >= 12) {
+                    printf("[NET REG] dom=0x%02X status=0x%02X attach=0x%02X\n",
+                           rx_buf[7], rx_buf[8], rx_buf[11]);
+                    fflush(stdout);
+                }
+
                 /* Reception IP 4G (0x0D / 0x09) */
                 if (h->main_cmd == 0x0D && h->sub_cmd == 0x09 &&
                     n >= (ssize_t)(sizeof(struct ipc_hdr) + sizeof(struct shannon_ip_config_payload))) {
@@ -394,6 +411,8 @@ static void *fifo_thread_fn(void *arg)
                 current_call_type = (uint16_t)strtol(cmd + 9, NULL, 0);
                 printf("[CALL] call_type mis a jour = 0x%04X\n", current_call_type);
                 fflush(stdout);
+            } else if (strcmp(cmd, "IMSOFF") == 0) {
+                disable_ims_force_csfb();
             } else if (strcmp(cmd, "PDP") == 0) {
                 activate_pdp_session(saved_apn);
             }
@@ -418,7 +437,7 @@ int main(int argc, char **argv)
     pthread_create(&rx_tid, NULL, rx_thread_fn, NULL);
     pthread_create(&fifo_tid, NULL, fifo_thread_fn, NULL);
 
-    /* Cycle radio propre (Avion OFF -> ON) pour reinitialiser l'attachement Djezzy */
+    /* Cycle radio propre (Avion OFF -> ON) */
     uint8_t pwr_off[2] = { 0x01, 0x00 };
     send_ipc(0x01, 0x07, 0x01, pwr_off, sizeof(pwr_off));
     sleep(2);
@@ -433,6 +452,10 @@ int main(int argc, char **argv)
     /* Domaine combine CS+PS (0x03) */
     uint8_t svc_domain = 0x03;
     send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
+    usleep(300000);
+
+    /* Desactivation explicite VoLTE/IMS (0x27/0x01/0x03 = 0x00) pour forcer le CSFB */
+    disable_ims_force_csfb();
 
     for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
