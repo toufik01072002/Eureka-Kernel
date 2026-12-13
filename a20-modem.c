@@ -65,6 +65,8 @@ static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
 static volatile int net_registered = 0;
+static volatile int cs_registered = 0;
+static volatile int ps_registered = 0;
 static volatile int pdp_connected = 0;
 static volatile int restore_4g_pending = 0;
 static volatile int in_call = 0;
@@ -279,8 +281,32 @@ static void *rx_thread_fn(void *arg)
                 print_hex("[RX]", rx_buf, n);
 
                 /* Notification reseau (0x08 / 0x05) */
-                if (h->main_cmd == 0x08 && h->sub_cmd == 0x05) {
+                if (h->main_cmd == 0x08 && h->sub_cmd == 0x05 && n >= 10) {
                     net_registered = 1;
+                    printf("[NET SERVING] act=0x%02X domain=0x%02X reg=0x%02X\n",
+                           rx_buf[7], rx_buf[8], rx_buf[9]);
+                    fflush(stdout);
+                }
+
+                /* Etat enregistrement CS vs PS (0x08 / 0x07) */
+                if (h->main_cmd == 0x08 && h->sub_cmd == 0x07 && n >= 12) {
+                    uint8_t domain = rx_buf[7];
+                    uint8_t status = rx_buf[8];
+                    uint8_t attach = rx_buf[11];
+                    if (domain == 0x01) {
+                        cs_registered = (status == 0x01 || status == 0x02 || status == 0x05) ? 1 : 0;
+                    } else if (domain == 0x02) {
+                        ps_registered = (status == 0x01 || status == 0x02 || status == 0x05 || attach == 0x10) ? 1 : 0;
+                    }
+                    printf("[NET REG] domain=0x%02X status=0x%02X attach=0x%02X (CS=%d PS=%d)\n",
+                           domain, status, attach, cs_registered, ps_registered);
+                    fflush(stdout);
+                }
+
+                /* Mode reseau actif (0x08 / 0x09) */
+                if (h->main_cmd == 0x08 && h->sub_cmd == 0x09 && n >= 8) {
+                    printf("[NET MODE] mode_sel=0x%02X\n", rx_buf[7]);
+                    fflush(stdout);
                 }
 
                 /* Reception IP 4G (0x0D / 0x09) */
@@ -427,19 +453,26 @@ int main(int argc, char **argv)
     send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
     usleep(300000);
 
-    /* 2. Mode reseau Auto LTE/3G/2G (IPC_NET_MODE_SEL: 0x08/0x09/0x03 = 0x00) */
-    uint8_t net_mode = 0x00;
+    /* 2. Lecture mode reseau actuel (GET 0x08/0x09/0x02) puis forçage Auto CS+PS (0x01) */
+    send_ipc(0x08, 0x09, 0x02, NULL, 0);
+    usleep(300000);
+    uint8_t net_mode = 0x01; /* 0x01 = Auto GSM/WCDMA/LTE sur Shannon 310 */
     send_ipc(0x08, 0x09, 0x03, &net_mode, 1);
     usleep(300000);
 
-    /* 3. Selection PLMN Automatique CS+PS (IPC_NET_PLMN_SEL: 0x08/0x01/0x01) */
+    /* 3. Selection PLMN Automatique CS+PS (IPC_NET_PLMN_SEL: 0x08/0x01/0x03 SET) */
     struct ipc_net_plmn_sel_set plmn_auto;
     memset(&plmn_auto, 0, sizeof(plmn_auto));
     plmn_auto.mode = 0x02;
     plmn_auto.act  = 0xFF;
-    send_ipc(0x08, 0x01, 0x01, &plmn_auto, sizeof(plmn_auto));
+    send_ipc(0x08, 0x01, 0x03, &plmn_auto, sizeof(plmn_auto));
+    usleep(300000);
 
-    for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
+    /* 4. Interrogation explicite enregistrement CS (0x08/0x07/0x02) */
+    uint8_t reg_domain_cs = 0x01;
+    send_ipc(0x08, 0x07, 0x02, &reg_domain_cs, 1);
+
+    for (int i = 0; i < 8 && !net_registered && !cs_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
 
     while (1) {
