@@ -59,8 +59,6 @@ static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
 static volatile int net_registered = 0;
-static volatile int cs_registered = 0;
-static volatile int ps_registered = 0;
 static volatile int pdp_connected = 0;
 static volatile int restore_4g_pending = 0;
 static volatile int in_call = 0;
@@ -137,17 +135,29 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     return (w == (ssize_t)total_len) ? 0 : -1;
 }
 
+static void init_sim_and_baseband(void)
+{
+    uint8_t lock_type = 0x01; /* PIN1 */
+    printf("[SIM] Initialisation SIM & RIL Shannon 310...\n");
+    fflush(stdout);
+
+    send_ipc(0x0A, 0x01, 0x02, NULL, 0); /* IPC_MISC_ME_VERSION GET */
+    usleep(150000);
+    send_ipc(0x05, 0x01, 0x02, NULL, 0); /* IPC_SEC_SIM_STATUS GET */
+    usleep(150000);
+    send_ipc(0x05, 0x05, 0x02, &lock_type, 1); /* IPC_SEC_LOCK_INFOMATION GET */
+    usleep(150000);
+    send_ipc(0x0A, 0x02, 0x02, NULL, 0); /* IPC_MISC_ME_IMSI GET */
+    usleep(250000);
+}
+
 static void query_network_status(void)
 {
-    uint8_t dom_cs = 0x01;
-    uint8_t dom_ps = 0x02;
     send_ipc(0x08, 0x09, 0x02, NULL, 0); /* GET mode_sel */
     usleep(150000);
     send_ipc(0x08, 0x05, 0x02, NULL, 0); /* GET serving_network */
     usleep(150000);
-    send_ipc(0x08, 0x07, 0x02, &dom_cs, 1); /* GET CS reg */
-    usleep(150000);
-    send_ipc(0x08, 0x07, 0x02, &dom_ps, 1); /* GET PS reg */
+    send_ipc(0x08, 0x08, 0x02, NULL, 0); /* GET service_domain */
 }
 
 static void set_network_mode(uint8_t mode)
@@ -158,7 +168,7 @@ static void set_network_mode(uint8_t mode)
     send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
     usleep(250000);
     send_ipc(0x08, 0x09, 0x03, &mode, 1);
-    sleep(3);
+    sleep(2);
     query_network_status();
 }
 
@@ -299,26 +309,23 @@ static void *rx_thread_fn(void *arg)
                 struct ipc_hdr *h = (struct ipc_hdr *)rx_buf;
                 print_hex("[RX]", rx_buf, n);
 
-                /* Notification reseau (0x08 / 0x05) */
-                if (h->main_cmd == 0x08 && h->sub_cmd == 0x05 && n >= 10) {
-                    net_registered = 1;
-                    printf("[NET SERVING] act=0x%02X domain=0x%02X reg=0x%02X\n",
-                           rx_buf[7], rx_buf[8], rx_buf[9]);
+                /* Notification SIM (0x05 / 0x01) */
+                if (h->main_cmd == 0x05 && h->sub_cmd == 0x01 && n >= 9) {
+                    printf("[SIM STATUS] state=0x%02X lock=0x%02X\n", rx_buf[7], rx_buf[8]);
                     fflush(stdout);
                 }
 
-                /* Etat enregistrement CS vs PS (0x08 / 0x07) */
-                if (h->main_cmd == 0x08 && h->sub_cmd == 0x07 && n >= 12) {
-                    uint8_t domain = rx_buf[7];
-                    uint8_t status = rx_buf[8];
-                    uint8_t attach = rx_buf[11];
-                    if (domain == 0x01) {
-                        cs_registered = (status == 0x01 || status == 0x02 || status == 0x05) ? 1 : 0;
-                    } else if (domain == 0x02) {
-                        ps_registered = (status == 0x01 || status == 0x02 || status == 0x05 || attach == 0x10) ? 1 : 0;
-                    }
-                    printf("[NET REG] domain=0x%02X status=0x%02X attach=0x%02X (CS=%d PS=%d)\n",
-                           domain, status, attach, cs_registered, ps_registered);
+                /* Notification IMSI (0x0A / 0x02) */
+                if (h->main_cmd == 0x0A && h->sub_cmd == 0x02 && n >= 8) {
+                    printf("[SIM IMSI] len=%u\n", rx_buf[7]);
+                    fflush(stdout);
+                }
+
+                /* Notification reseau (0x08 / 0x05) */
+                if (h->main_cmd == 0x08 && h->sub_cmd == 0x05 && n >= 10) {
+                    net_registered = 1;
+                    printf("[NET SERVING] act=0x%02X b8=0x%02X reg=0x%02X\n",
+                           rx_buf[7], rx_buf[8], rx_buf[9]);
                     fflush(stdout);
                 }
 
@@ -473,17 +480,14 @@ int main(int argc, char **argv)
         sleep(1);
     }
 
-    sleep(2);
-    /* Activation domaine CS+PS combine (0x03) et mode reseau Auto (0x01) */
-    set_network_mode(0x01);
-
-    /* Attente enregistrement CS ou reseau avant PDP */
-    for (int i = 0; i < 8 && !cs_registered && !net_registered; i++) {
-        sleep(1);
-    }
-    query_network_status();
     sleep(1);
+    /* 1. Initialisation SIM & IMSI (requis par Shannon 310 pour la voix CS) */
+    init_sim_and_baseband();
 
+    /* 2. Domaine CS+PS combine (0x03) et mode reseau Auto LTE/3G/2G (0x00) */
+    set_network_mode(0x00);
+
+    for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
 
     while (1) {
