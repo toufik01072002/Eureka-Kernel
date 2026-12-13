@@ -45,23 +45,20 @@ struct __attribute__((packed)) shannon_ip_config_payload {
     uint8_t dns2[4];
 };
 
-/* Structure exacte IpcTxCallOriginate (99 octets / 0x63) */
+/* Structure exacte IpcTxCallOriginate (92 octets payload + 7 hdr = 99 / 0x63) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint8_t clir;        /* 0x00 = defaut reseau */
-    uint8_t call_type;   /* 0x01 = voix */
-    uint8_t num_len;     /* longueur numero */
-    uint8_t prefix;      /* 0x11 = national, 0x21 = international '+' */
-    char    number[83];  /* numero ASCII */
-    uint8_t cug[3];      /* 0x00, 0x00, 0x00 */
-    uint8_t emergency;   /* 0x00 */
-    uint8_t pad[8];      /* alignement exact a 99 octets */
+    uint16_t call_type;  /* [sp+0x17] = 0x0100 (voix) */
+    uint8_t  clir;       /* [sp+0x19] = 0x00 (defaut reseau) */
+    uint8_t  num_len;    /* [sp+0x1a] = longueur numero */
+    uint8_t  prefix;     /* [sp+0x1b] = 0x11 si '+', sinon 0x21 */
+    char     number[86]; /* [sp+0x1c..0x71] = numero ASCII */
+    uint8_t  emergency;  /* [sp+0x72] = 0x00 */
 };
 
 static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
 static volatile int net_registered = 0;
-static volatile int lte_ready = 0;
 static volatile int pdp_connected = 0;
 static volatile int restore_4g_pending = 0;
 static volatile int in_call = 0;
@@ -173,7 +170,7 @@ static void activate_pdp_session(const char *apn)
 
 static void dial_number(const char *raw_number)
 {
-    char clean[84];
+    char clean[83];
     size_t j = 0;
     for (size_t i = 0; raw_number[i] && j < sizeof(clean) - 1; i++) {
         char c = raw_number[i];
@@ -188,12 +185,12 @@ static void dial_number(const char *raw_number)
     active_number[sizeof(active_number) - 1] = '\0';
 
     struct ril_call_outgoing_payload call_req;
-    memset(&call_req, 0, sizeof(call_req));
+    memset(&call_req, 0, sizeof(call_req)); /* 92 octets exacts */
 
+    call_req.call_type = 0x0100; /* 0x00, 0x01 en little-endian */
     call_req.clir      = 0x00;
-    call_req.call_type = 0x01;
     call_req.num_len   = (uint8_t)j;
-    call_req.prefix    = (clean[0] == '+') ? 0x21 : 0x11;
+    call_req.prefix    = (clean[0] == '+') ? 0x11 : 0x21;
     memcpy(call_req.number, clean, j);
     call_req.emergency = 0x00;
 
@@ -278,9 +275,6 @@ static void *rx_thread_fn(void *arg)
                 /* Notification reseau (0x08 / 0x05) */
                 if (h->main_cmd == 0x08 && h->sub_cmd == 0x05) {
                     net_registered = 1;
-                    if (n >= 10 && (rx_buf[7] == 0x07 || rx_buf[7] == 0x09 || rx_buf[8] == 0x07)) {
-                        lte_ready = 1;
-                    }
                 }
 
                 /* Reception IP 4G (0x0D / 0x09) */
@@ -300,9 +294,11 @@ static void *rx_thread_fn(void *arg)
                     system("/usr/local/bin/voice-audio.sh ring &");
                 }
 
-                /* Etat d'appel (0x02 / 0x05) */
+                /* Etat d'appel (0x02 / 0x05, 13 octets: [7]=type [8]=id [9]=dir [10]=status [11..12]=cause) */
                 if (h->main_cmd == 0x02 && h->sub_cmd == 0x05 && n >= 11) {
                     uint8_t call_status = rx_buf[10];
+                    uint8_t cause_lo    = (n >= 13) ? rx_buf[12] : 0;
+
                     if (call_status == 0x01) {
                         in_call = 1;
                         set_voice_state("DIALING", active_number);
@@ -315,20 +311,19 @@ static void *rx_thread_fn(void *arg)
                     } else if (call_status == 0x03) {
                         in_call = 1;
                         set_voice_state("ALERTING", active_number);
-                    } else if (call_status == 0x04) {
+                    } else if (call_status == 0x04 && cause_lo == 0x00) {
                         in_call = 1;
                         set_modem_audio_path(1);
                         system("/usr/local/bin/voice-audio.sh speaker &");
                         set_voice_state("ACTIVE", active_number);
-                    } else if (call_status == 0x05) {
+                    } else if (call_status == 0x05 || (call_status == 0x04 && cause_lo != 0x00)) {
                         system("/usr/local/bin/voice-audio.sh off &");
-                        set_voice_state("ENDED", "Correspondant");
+                        set_voice_state("ENDED", "Termine");
                         sleep(2);
                         set_voice_state("IDLE", "");
                         active_number[0] = '\0';
                         if (in_call) {
                             in_call = 0;
-                            lte_ready = 0;
                             pdp_connected = 0;
                             restore_4g_pending = 1;
                         }
@@ -383,7 +378,6 @@ static void *fifo_thread_fn(void *arg)
                 active_number[0] = '\0';
                 if (in_call) {
                     in_call = 0;
-                    lte_ready = 0;
                     pdp_connected = 0;
                     restore_4g_pending = 1;
                 }
@@ -421,6 +415,11 @@ int main(int argc, char **argv)
         sleep(1);
     }
 
+    sleep(1);
+    /* Activation domaine CS+PS combine (IpcTxNetSetServiceDomain: 0x08/0x08/0x03 = 0x03) */
+    uint8_t svc_domain = 0x03;
+    send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
+
     for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
 
@@ -429,15 +428,15 @@ int main(int argc, char **argv)
         if (restore_4g_pending && !in_call) {
             restore_4g_pending = 0;
             pdp_connected = 0;
-            printf("[4G] Fin d'appel -> Attente retour LTE (5s) et reconnexion PDP...\n");
+            printf("[4G] Fin d'appel -> Attente retour LTE (12s) et reconnexion PDP...\n");
             fflush(stdout);
-            sleep(5);
+            sleep(12);
 
             for (int retry = 0; retry < 4 && !pdp_connected && !in_call; retry++) {
                 printf("[4G] Tentative reconnexion PDP %d/4...\n", retry + 1);
                 fflush(stdout);
                 activate_pdp_session(saved_apn);
-                for (int k = 0; k < 4 && !pdp_connected; k++) sleep(1);
+                for (int k = 0; k < 5 && !pdp_connected; k++) sleep(1);
             }
         }
     }
