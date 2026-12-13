@@ -13,7 +13,6 @@
 
 #define FIFO_PATH   "/tmp/voice.fifo"
 #define STATE_PATH  "/tmp/voice_state"
-#define LOG_PATH    "/var/log/modem.log"
 
 struct __attribute__((packed)) ipc_hdr {
     uint16_t len;
@@ -67,13 +66,17 @@ static volatile int pdp_connected = 0;
 static volatile int restore_4g_pending = 0;
 static volatile int in_call = 0;
 static char saved_apn[128] = "djezzy.internet";
+static char active_number[64] = "";
 static pthread_mutex_t tx_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void set_voice_state(const char *st, const char *num)
 {
     FILE *f = fopen(STATE_PATH, "w");
     if (f) {
-        fprintf(f, "%s %s\n", st, num ? num : "");
+        if (num && num[0] != '\0')
+            fprintf(f, "%s %s\n", st, num);
+        else
+            fprintf(f, "%s\n", st);
         fclose(f);
     }
     chmod(STATE_PATH, 0666);
@@ -83,14 +86,12 @@ static void set_voice_state(const char *st, const char *num)
 
 static void wake_screen_and_launch_dialer(void)
 {
-    /* Reveil force de la dalle OLED si en veille */
     if (access("/tmp/oled_sleeping", F_OK) == 0) {
         unlink("/tmp/oled_sleeping");
         system("echo 180 > /sys/class/backlight/panel/brightness 2>/dev/null");
         system("DISPLAY=:0 xset dpms force on 2>/dev/null");
         system("killall -CONT fb_refresher 2>/dev/null");
     }
-    /* Lance dialer.py au premier plan sur Xorg :0 s'il n'est pas deja ouvert */
     system("pgrep -f dialer.py >/dev/null || (DISPLAY=:0 XAUTHORITY=/root/.Xauthority python3 /usr/local/bin/dialer.py &)");
 }
 
@@ -137,18 +138,17 @@ static int send_ipc(uint8_t main_cmd, uint8_t sub_cmd, uint8_t cmd_type,
     return (w == (ssize_t)total_len) ? 0 : -1;
 }
 
-/* Ouverture du bus PCM vocal cote baseband Shannon 310 (IPC_SND = 0x09) */
 static void set_modem_audio_path(int speaker)
 {
-    uint8_t path = speaker ? 0x02 : 0x01; /* 0x01 = Handset, 0x02 = Speaker */
+    uint8_t path = speaker ? 0x02 : 0x01;
     uint8_t spkr = speaker ? 0x01 : 0x00;
-    uint8_t vol[2] = { 0x01, 0x05 };      /* Call volume max */
+    uint8_t vol[2] = { 0x01, 0x05 };
 
-    send_ipc(0x09, 0x02, 0x03, &path, 1); /* IPC_SND_AUDIO_PATH */
+    send_ipc(0x09, 0x02, 0x03, &path, 1);
     usleep(50000);
-    send_ipc(0x09, 0x05, 0x03, &spkr, 1); /* IPC_SND_SPKR_PHONE */
+    send_ipc(0x09, 0x05, 0x03, &spkr, 1);
     usleep(50000);
-    send_ipc(0x09, 0x01, 0x03, vol, 2);   /* IPC_SND_VOLUME_CTRL */
+    send_ipc(0x09, 0x01, 0x03, vol, 2);
 }
 
 static void activate_pdp_session(const char *apn)
@@ -184,8 +184,11 @@ static void dial_number(const char *raw_number)
     clean[j] = '\0';
     if (j == 0) return;
 
+    strncpy(active_number, clean, sizeof(active_number) - 1);
+    active_number[sizeof(active_number) - 1] = '\0';
+
     struct ril_call_outgoing_payload call_req;
-    memset(&call_req, 0, sizeof(call_req)); /* 99 octets exacts */
+    memset(&call_req, 0, sizeof(call_req));
 
     call_req.clir      = 0x00;
     call_req.call_type = 0x01;
@@ -199,9 +202,8 @@ static void dial_number(const char *raw_number)
     system("/usr/local/bin/voice-audio.sh speaker &");
     usleep(100000);
 
-    /* SIPC5: cmd_type = 0x01 (EXEC) valide par le modem Shannon 310 */
     if (send_ipc(0x02, 0x01, 0x01, &call_req, sizeof(call_req)) == 0) {
-        set_voice_state("DIALING", clean);
+        set_voice_state("DIALING", active_number);
     }
 }
 
@@ -252,19 +254,8 @@ static void extract_caller_id(const uint8_t *rx_buf, ssize_t n, char *out, size_
         }
     }
     out[k] = '\0';
-    if (k < 3) strncpy(out, "Appel_entrant", out_sz - 1);
+    if (k < 3) strncpy(out, "Inconnu", out_sz - 1);
 }
-
-static void trigger_incoming_ui(const uint8_t *rx_buf, ssize_t n)
-{
-    char caller[32];
-    extract_caller_id(rx_buf, n, caller, sizeof(caller));
-    in_call = 1;
-    set_voice_state("RINGING", caller);
-    wake_screen_and_launch_dialer();
-    system("/usr/local/bin/voice-audio.sh ring &");
-}
-
 static void *rx_thread_fn(void *arg)
 {
     (void)arg;
@@ -287,7 +278,6 @@ static void *rx_thread_fn(void *arg)
                 /* Notification reseau (0x08 / 0x05) */
                 if (h->main_cmd == 0x08 && h->sub_cmd == 0x05) {
                     net_registered = 1;
-                    /* Act 0x07 = LTE, 0x09 = LTE_CA */
                     if (n >= 10 && (rx_buf[7] == 0x07 || rx_buf[7] == 0x09 || rx_buf[8] == 0x07)) {
                         lte_ready = 1;
                     }
@@ -301,31 +291,45 @@ static void *rx_thread_fn(void *arg)
                     configure_network(ipcfg);
                 }
 
-                /* Appel entrant direct (0x02 / 0x02) */
+                /* Appel entrant explicite (0x02 / 0x02) */
                 if (h->main_cmd == 0x02 && h->sub_cmd == 0x02) {
-                    trigger_incoming_ui(rx_buf, n);
+                    extract_caller_id(rx_buf, n, active_number, sizeof(active_number));
+                    in_call = 1;
+                    set_voice_state("RINGING", active_number);
+                    wake_screen_and_launch_dialer();
+                    system("/usr/local/bin/voice-audio.sh ring &");
                 }
 
                 /* Etat d'appel (0x02 / 0x05) */
                 if (h->main_cmd == 0x02 && h->sub_cmd == 0x05 && n >= 11) {
                     uint8_t call_status = rx_buf[10];
-                    if (call_status == 0x01 || call_status == 0x03) {
+                    if (call_status == 0x01) {
                         in_call = 1;
-                        set_voice_state("DIALING", "Sonnerie");
+                        set_voice_state("DIALING", active_number);
                     } else if (call_status == 0x02) {
-                        /* Appel entrant signale via IPC_CALL_STATUS (0x02) */
-                        trigger_incoming_ui(rx_buf, n);
+                        extract_caller_id(rx_buf, n, active_number, sizeof(active_number));
+                        in_call = 1;
+                        set_voice_state("RINGING", active_number);
+                        wake_screen_and_launch_dialer();
+                        system("/usr/local/bin/voice-audio.sh ring &");
+                    } else if (call_status == 0x03) {
+                        in_call = 1;
+                        set_voice_state("ALERTING", active_number);
                     } else if (call_status == 0x04) {
                         in_call = 1;
                         set_modem_audio_path(1);
                         system("/usr/local/bin/voice-audio.sh speaker &");
-                        set_voice_state("ACTIVE", "En_cours");
+                        set_voice_state("ACTIVE", active_number);
                     } else if (call_status == 0x05) {
                         system("/usr/local/bin/voice-audio.sh off &");
+                        set_voice_state("ENDED", "Correspondant");
+                        sleep(2);
                         set_voice_state("IDLE", "");
+                        active_number[0] = '\0';
                         if (in_call) {
                             in_call = 0;
                             lte_ready = 0;
+                            pdp_connected = 0;
                             restore_4g_pending = 1;
                         }
                     }
@@ -373,10 +377,14 @@ static void *fifo_thread_fn(void *arg)
             } else if (strcmp(cmd, "HANGUP") == 0) {
                 send_ipc(0x02, 0x03, 0x01, NULL, 0);
                 system("/usr/local/bin/voice-audio.sh off &");
+                set_voice_state("ENDED", "Raccroche");
+                sleep(2);
                 set_voice_state("IDLE", "");
+                active_number[0] = '\0';
                 if (in_call) {
                     in_call = 0;
                     lte_ready = 0;
+                    pdp_connected = 0;
                     restore_4g_pending = 1;
                 }
             } else if (strcmp(cmd, "SPEAKER") == 0) {
@@ -395,12 +403,6 @@ int main(int argc, char **argv)
 {
     const char *apn = (argc > 1) ? argv[1] : "djezzy.internet";
     strncpy(saved_apn, apn, sizeof(saved_apn) - 1);
-
-    /* Redirection optionnelle vers /var/log/modem.log si lance sans redirection */
-    if (isatty(STDOUT_FILENO)) {
-        freopen(LOG_PATH, "a", stdout);
-        freopen(LOG_PATH, "a", stderr);
-    }
 
     fd_ipc = open("/dev/umts_ipc0", O_RDWR | O_NOCTTY);
     if (fd_ipc < 0) {
@@ -426,12 +428,14 @@ int main(int argc, char **argv)
         sleep(2);
         if (restore_4g_pending && !in_call) {
             restore_4g_pending = 0;
-            printf("[4G] Fin d'appel -> Attente retour LTE et reconnexion PDP...\n");
+            pdp_connected = 0;
+            printf("[4G] Fin d'appel -> Attente retour LTE (5s) et reconnexion PDP...\n");
             fflush(stdout);
-            for (int w = 0; w < 8 && !lte_ready; w++) sleep(1);
+            sleep(5);
 
-            /* Jusqu'a 3 tentatives tant que l'IP (0x0D/0x09) n'est pas revenue */
-            for (int retry = 0; retry < 3 && !pdp_connected && !in_call; retry++) {
+            for (int retry = 0; retry < 4 && !pdp_connected && !in_call; retry++) {
+                printf("[4G] Tentative reconnexion PDP %d/4...\n", retry + 1);
+                fflush(stdout);
                 activate_pdp_session(saved_apn);
                 for (int k = 0; k < 4 && !pdp_connected; k++) sleep(1);
             }
