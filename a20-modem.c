@@ -55,6 +55,12 @@ struct __attribute__((packed)) ril_call_outgoing_payload {
     uint8_t  emergency;  /* [sp+0x72] = 0x00 */
 };
 
+struct __attribute__((packed)) ipc_net_plmn_sel_set {
+    uint8_t mode;    /* 0x02 = Auto */
+    char    plmn[6]; /* 0x00 en mode Auto */
+    uint8_t act;     /* 0xFF = Auto */
+};
+
 static int fd_ipc = -1;
 static int fd_rfs = -1;
 static uint8_t seq_id = 0x50;
@@ -416,9 +422,22 @@ int main(int argc, char **argv)
     }
 
     sleep(1);
-    /* Activation domaine CS+PS combine (IpcTxNetSetServiceDomain: 0x08/0x08/0x03 = 0x03) */
+    /* 1. Activation domaine CS+PS combine (IpcTxNetSetServiceDomain: 0x08/0x08/0x03 = 0x03) */
     uint8_t svc_domain = 0x03;
     send_ipc(0x08, 0x08, 0x03, &svc_domain, 1);
+    usleep(300000);
+
+    /* 2. Mode reseau Auto LTE/3G/2G (IPC_NET_MODE_SEL: 0x08/0x09/0x03 = 0x00) */
+    uint8_t net_mode = 0x00;
+    send_ipc(0x08, 0x09, 0x03, &net_mode, 1);
+    usleep(300000);
+
+    /* 3. Selection PLMN Automatique CS+PS (IPC_NET_PLMN_SEL: 0x08/0x01/0x01) */
+    struct ipc_net_plmn_sel_set plmn_auto;
+    memset(&plmn_auto, 0, sizeof(plmn_auto));
+    plmn_auto.mode = 0x02;
+    plmn_auto.act  = 0xFF;
+    send_ipc(0x08, 0x01, 0x01, &plmn_auto, sizeof(plmn_auto));
 
     for (int i = 0; i < 8 && !net_registered; i++) sleep(1);
     activate_pdp_session(saved_apn);
