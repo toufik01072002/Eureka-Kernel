@@ -47,7 +47,7 @@ struct __attribute__((packed)) shannon_ip_config_payload {
 
 /* Structure exacte IpcTxCallOriginate (92 octets payload + 7 hdr = 99 / 0x63) */
 struct __attribute__((packed)) ril_call_outgoing_payload {
-    uint16_t call_type;  /* [sp+0x17] = 0x0100 (voix) */
+    uint16_t call_type;  /* [sp+0x17] = 0x0001 -> 0x01 (Voix), 0x00 (CS) en little-endian */
     uint8_t  clir;       /* [sp+0x19] = 0x00 (defaut reseau) */
     uint8_t  num_len;    /* [sp+0x1a] = longueur numero */
     uint8_t  prefix;     /* [sp+0x1b] = 0x11 si '+', sinon 0x21 */
@@ -187,7 +187,7 @@ static void dial_number(const char *raw_number)
     struct ril_call_outgoing_payload call_req;
     memset(&call_req, 0, sizeof(call_req)); /* 92 octets exacts */
 
-    call_req.call_type = 0x0300; /* 0x00, 0x01 en little-endian */
+    call_req.call_type = 0x0001; /* 0x01 (Voix), 0x00 (CS) en little-endian */
     call_req.clir      = 0x00;
     call_req.num_len   = (uint8_t)j;
     call_req.prefix    = (clean[0] == '+') ? 0x11 : 0x21;
