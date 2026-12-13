@@ -187,7 +187,7 @@ static void dial_number(const char *raw_number)
     struct ril_call_outgoing_payload call_req;
     memset(&call_req, 0, sizeof(call_req)); /* 92 octets exacts */
 
-    call_req.call_type = 0x0100; /* 0x00, 0x01 en little-endian */
+    call_req.call_type = 0x0300; /* 0x00, 0x01 en little-endian */
     call_req.clir      = 0x00;
     call_req.num_len   = (uint8_t)j;
     call_req.prefix    = (clean[0] == '+') ? 0x11 : 0x21;
