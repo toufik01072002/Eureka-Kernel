@@ -78,9 +78,42 @@ jobs:
           ./scripts/config --file out/.config --enable SERIAL_SAMSUNG
           ./scripts/config --file out/.config --enable SERIAL_SAMSUNG_CONSOLE
 
+          # Android compatibility runtime prerequisites for the Samsung RIL.
+          # Keep the three Binder contexts explicit in the final kernel config.
+          ./scripts/config --file out/.config --enable ANDROID
+          ./scripts/config --file out/.config --enable ANDROID_BINDER_IPC
+          ./scripts/config --file out/.config --enable ANDROID_BINDERFS
+          ./scripts/config --file out/.config --set-str ANDROID_BINDER_DEVICES "binder,hwbinder,vndbinder"
+
           make O=out ARCH="$ARCH" LLVM="$LLVM" \
             CROSS_COMPILE="$CROSS_COMPILE" \
             CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" olddefconfig
+
+      - name: Verify Alpine and Android IPC kernel prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          CONFIG=out/.config
+          require_config() {
+            key="$1"
+            expected="$2"
+            actual="$(sed -n "s/^${key}=//p" "$CONFIG" | tail -n1)"
+            if [ "$actual" != "$expected" ]; then
+              echo "CONFIG ERROR: $key expected '$expected', got '$actual'"
+              exit 1
+            fi
+            printf 'OK %s=%s\\n' "$key" "$actual"
+          }
+          require_config CONFIG_ANDROID y
+          require_config CONFIG_ANDROID_BINDER_IPC y
+          require_config CONFIG_ANDROID_BINDERFS y
+          require_config CONFIG_ANDROID_BINDER_DEVICES '"binder,hwbinder,vndbinder"'
+          require_config CONFIG_DEVTMPFS y
+          require_config CONFIG_DEVTMPFS_MOUNT y
+          require_config CONFIG_PROC_FS y
+          require_config CONFIG_SYSFS y
+          require_config CONFIG_TMPFS y
+          grep -E '^(CONFIG_ANDROID|CONFIG_ANDROID_BINDER|CONFIG_DEVTMPFS|CONFIG_PROC_FS|CONFIG_SYSFS|CONFIG_TMPFS)' "$CONFIG" | tee out/.a205w-runtime-kernel-config.txt
 
       - name: Build complete downstream kernel
         run: |
