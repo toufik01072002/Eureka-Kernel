@@ -1,0 +1,86 @@
+name: Build SM-A205W Alpine kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/a20-alpine-full-hardware
+    paths:
+      - 'arch/arm64/configs/exynos7885-a20_alpine_defconfig'
+      - '.github/workflows/a20-alpine-kernel.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout kernel source
+        uses: actions/checkout@v4
+        with:
+          ref: feature/a20-alpine-full-hardware
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential flex git libelf-dev libssl-dev python3
+
+      - name: Fetch Eureka Clang toolchain
+        run: |
+          git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain
+          test -x toolchain/bin/clang
+          test -x toolchain/bin/ld.lld
+
+      - name: Configure SM-A205W Alpine kernel
+        run: |
+          export ARCH=arm64
+          export ANDROID_MAJOR_VERSION=r
+          make O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r exynos7885-a20_alpine_defconfig
+          echo '===== Requested hardware options ====='
+          grep -E '^(CONFIG_BT=|CONFIG_BT_BREDR=|CONFIG_BT_LE=|CONFIG_SCSC_BT=|CONFIG_MEDIA_USB_SUPPORT=|CONFIG_USB_VIDEO_CLASS=|CONFIG_VIDEO_EXYNOS_FIMC_IS2=|CONFIG_SENSORS_FINGERPRINT=|CONFIG_SENSORS_ET5XX=)' out/.config || true
+
+      - name: Compile kernel and device trees
+        run: |
+          export ARCH=arm64
+          export ANDROID_MAJOR_VERSION=r
+          export KBUILD_BUILD_USER=7Ktel
+          export KBUILD_BUILD_HOST=GitHub-Actions
+          export PATH="$PWD/toolchain/bin:$PATH"
+          export CROSS_COMPILE="$PWD/toolchain/bin/aarch64-linux-gnu-"
+          export CROSS_COMPILE_ARM32="$PWD/toolchain/bin/arm-linux-gnueabi-"
+          make -j2 O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE="$CROSS_COMPILE" \
+            CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32"
+          make -j2 O=out ARCH=arm64 ANDROID_MAJOR_VERSION=r \
+            CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm \
+            OBJDUMP=llvm-objdump STRIP=llvm-strip \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE="$CROSS_COMPILE" \
+            CROSS_COMPILE_ARM32="$CROSS_COMPILE_ARM32" dtb.img
+
+      - name: Collect non-flashable build outputs
+        run: |
+          mkdir -p artifacts
+          cp out/arch/arm64/boot/Image artifacts/Image
+          cp out/arch/arm64/boot/dtb.img artifacts/dtb.img
+          cp out/.config artifacts/kernel.config
+          make O=out ARCH=arm64 kernelrelease > artifacts/kernelrelease.txt
+          sha256sum artifacts/Image artifacts/dtb.img > artifacts/SHA256SUMS
+          tar -czf SM-A205W-Alpine-kernel-build.tar.gz -C artifacts .
+
+      - name: Upload raw kernel artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: SM-A205W-Alpine-kernel-raw
+          path: |
+            SM-A205W-Alpine-kernel-build.tar.gz
+            artifacts/kernel.config
+            artifacts/kernelrelease.txt
+            artifacts/SHA256SUMS
+          if-no-files-found: error
