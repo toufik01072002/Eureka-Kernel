@@ -31,6 +31,8 @@ jobs:
       - name: Fetch Eureka Clang toolchain
         run: |
           git clone --depth=1 https://github.com/vijaymalav564/vortex-clang.git toolchain
+          if [ ! -x toolchain/bin/clang ] && [ -x toolchain/bin/clang-14 ]; then ln -s clang-14 toolchain/bin/clang; fi
+          if [ ! -x toolchain/bin/ld.lld ] && [ -x toolchain/bin/ld.lld-14 ]; then ln -s ld.lld-14 toolchain/bin/ld.lld; fi
           test -x toolchain/bin/clang
           test -x toolchain/bin/ld.lld
 
